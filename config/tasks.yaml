@@ -1,0 +1,60 @@
+browser_discovery_task:
+  description: >
+    Discover all API endpoints for the target: {target_url} using browser-based exploration.
+
+    IMPORTANT: You have access to Playwright browser tools via MCP. Use them step by step.
+    The available tools include: browser_navigate, browser_snapshot, browser_type,
+    browser_click, browser_select_option, browser_hover, browser_press_key,
+    browser_network_requests, browser_network_request, browser_tabs, browser_wait_for,
+    browser_console_messages, browser_set_cookies, browser_fill_form.
+
+    Follow this workflow:
+
+    Step 1 — Navigate: Call browser_navigate(url="{target_url}").
+    Then call browser_snapshot to see the page content.
+    Then call browser_network_requests(static=False) to capture API calls.
+    Record any API endpoints found so far (method, path).
+
+    Step 2 — Detect auth gate: Check the snapshot for login forms / register links.
+    - If you see a login form or sign-in button, use prompt_user tool to ask:
+      "Enter your email and password for {target_url} (comma-separated):"
+      Then fill the form using browser_type on email/username fields,
+      browser_type on password fields, then browser_click on the submit button.
+    - If you see a "Register" or "Sign Up" link, click it with browser_click,
+      then fill the registration form with test credentials and submit.
+    - After auth, call browser_wait_for, then browser_snapshot, then
+      browser_network_requests(static=False) to capture logged-in API calls.
+
+    Step 3 — Explore: Once logged in (or if no auth), systematically explore the app:
+    - Use browser_snapshot to see clickable elements (links, buttons, nav items).
+    - For each interactive element you find, click it with browser_click and wait.
+    - After each interaction, call browser_network_requests(static=False)
+      and browser_snapshot to see what changed.
+    - For every API call found, use browser_network_request(index=N) to get
+      full details including URL, method, and response status.
+
+    Step 4 — Look deeper: If the site is a JavaScript SPA (React/Vue/Angular):
+    - Check browser_console_messages for API-related fetches.
+    - Open browser tabs for in-app navigation.
+    - Look for XHR/fetch calls in the network requests — those are API endpoints.
+    - Pay attention to patterns like /api/, /v1/, /graphql, /rest/, /_ah/api/, etc.
+
+    Step 5 — Return all discovered endpoints: Compile every API endpoint into a
+    complete EndpointRegistry. Each entry must include:
+    - method: HTTP method (GET, POST, PUT, DELETE, PATCH, etc.)
+    - path: Full URL or absolute path of the endpoint
+    - description: What the endpoint does (infer from context)
+    - source: How it was discovered (e.g. "browser_navigation", "xhr_capture")
+
+    CRITICAL RULES:
+    - Do NOT skip steps. Navigate first, THEN check for auth, THEN explore.
+    - Do NOT ask the user for anything unless you hit a login/register gate.
+    - Use browser_snapshot liberally to understand page state.
+    - Use browser_network_requests(static=False) after EVERY page change.
+    - If you see a 401/403 on an API call, note it — it's still a valid endpoint.
+    - Look at response bodies with browser_network_request to get endpoint paths.
+  expected_output: >
+    A complete EndpointRegistry containing all discovered API endpoints with methods,
+    paths, descriptions, and sources. Every endpoint found during the browsing session
+    should be included, even if authentication was required.
+  agent: discovery_agent
