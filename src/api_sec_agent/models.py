@@ -8,3 +8,4 @@ class EndpointInfo(BaseModel):
 
 class EndpointRegistry(BaseModel):
     endpoints: List[EndpointInfo] = Field(default_factory=list, description="A list of discovered API endpoints")
+    skipped_endpoints: List[EndpointInfo] = Field(default_factory=list, description="A list of API endpoints that were skipped due to timeouts or errors")

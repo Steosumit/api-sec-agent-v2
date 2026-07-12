@@ -7,6 +7,7 @@ class AgentState(TypedDict):
     target_url: str
     credentials: dict[str, str]
     discovered_endpoints: list[EndpointInfo]
+    skipped_endpoints: list[EndpointInfo]
     workflow_sequence: list[dict]
     context_history: Annotated[list[str], add_messages]
     primary_findings: list[dict]
