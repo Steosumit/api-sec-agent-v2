@@ -2,12 +2,14 @@ import asyncio
 import json
 import logging
 
+from decouple import config
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import EndpointInfo
+from src.api_sec_agent.nodes.fuzzing import discover_endpoints
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 
@@ -70,13 +72,26 @@ async def discovery_node(state: AgentState) -> dict:
     await client.start()
 
     skipped_endpoints: list[EndpointInfo] = []
-    endpoints: list[EndpointInfo] = []
+    fuzzed_endpoints: list[EndpointInfo] = []
+    browser_endpoints: list[EndpointInfo] = []
 
     try:
+        # ════════════════════════════════════════════
+        # PHASE 1 — ffuf directory brute-forcing
+        # ════════════════════════════════════════════
+        wordlist_path = config("WORDLIST_PATH", default="")
+        if wordlist_path:
+            fuzzed_endpoints = await discover_endpoints(target_url, wordlist_path)
+            logger.info("ffuf discovered %d endpoint(s)", len(fuzzed_endpoints))
+        else:
+            logger.info("WORDLIST_PATH not set — skipping ffuf fuzzing")
+
+        # ════════════════════════════════════════════
+        # PHASE 2 — Browser-based crawling
+        # ════════════════════════════════════════════
         llm = load_llm()
         prompt_tool = create_prompt_user_tool()
 
-        # --- Navigate (hardcoded) ---
         try:
             await client.call_tool_with_retry("browser_navigate", {"url": target_url})
         except RuntimeError as e:
@@ -85,10 +100,11 @@ async def discovery_node(state: AgentState) -> dict:
                 url=target_url, method="NAV",
                 purpose=f"Skipped: navigation failed - {e}",
             ))
+            endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
             return {
                 "discovered_endpoints": endpoints,
                 "skipped_endpoints": skipped_endpoints,
-                "status": "done",
+                "status": "sequencing" if endpoints else "done",
             }
 
         network_log = await client.call_tool_with_retry(
@@ -96,13 +112,11 @@ async def discovery_node(state: AgentState) -> dict:
         )
         snapshot = await client.call_tool_with_retry("browser_snapshot", {})
 
-        # --- Login (hardcoded) ---
         await _handle_login(
             client, llm, prompt_tool, snapshot, target_url,
             state.get("credentials", {}), skipped_endpoints,
         )
 
-        # --- ReAct exploration (bounded, click-only) ---
         playwright_tools = client.get_langchain_tools()
         all_tools = [*playwright_tools, prompt_tool]
 
@@ -129,7 +143,6 @@ Go ahead — start exploring!"""
         except Exception as e:
             logger.info("Exploration ended: %s", e)
 
-        # --- Always compile from final network log ---
         final_network = await client.call_tool_with_retry(
             "browser_network_requests", {"static": False, "filter": ".*"},
         )
@@ -140,9 +153,15 @@ Go ahead — start exploring!"""
             SystemMessage(content="You are an API discovery compiler. Output ONLY valid JSON."),
             HumanMessage(content=COMPILE_PROMPT.format(all_requests=all_requests)),
         ])
-        endpoints = _parse_json(compiled.content)
+        browser_endpoints = _parse_json(compiled.content)
 
-        logger.info("Discovered %d endpoint(s), %d skipped", len(endpoints), len(skipped_endpoints))
+        # ════════════════════════════════════════════
+        # PHASE 3 — Merge + Deduplicate
+        # ════════════════════════════════════════════
+        endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
+
+        logger.info("Discovered %d endpoint(s) total (%d fuzzed, %d browser, %d skipped)",
+                     len(endpoints), len(fuzzed_endpoints), len(browser_endpoints), len(skipped_endpoints))
 
     finally:
         await client.stop()
@@ -244,3 +263,14 @@ def _parse_json(content: str) -> list[EndpointInfo]:
     except (json.JSONDecodeError, TypeError):
         pass
     return []
+
+
+def _deduplicate(endpoints: list[EndpointInfo]) -> list[EndpointInfo]:
+    seen: set[str] = set()
+    result: list[EndpointInfo] = []
+    for ep in endpoints:
+        key = f"{ep.method}:{ep.url.strip().lower().rstrip('/')}"
+        if key not in seen:
+            seen.add(key)
+            result.append(ep)
+    return result
