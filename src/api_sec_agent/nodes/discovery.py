@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 
 from decouple import config
@@ -8,7 +7,7 @@ from langgraph.prebuilt import create_react_agent
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
-from src.api_sec_agent.models import EndpointInfo
+from src.api_sec_agent.models import EndpointInfo, EndpointRegistry
 from src.api_sec_agent.nodes.fuzzing import discover_endpoints
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
@@ -55,14 +54,9 @@ Below are all network requests captured during page exploration. Extract API end
 NETWORK REQUESTS:
 {all_requests}
 
-Return a JSON array of discovered endpoints. Each element must have: url, method, purpose.
+Populate the "endpoints" array with discovered API endpoints.
 If a request has an API-like URL pattern (contains /api/, /v1/, /graphql, or similar), include it.
-Exclude static resources (images, CSS, fonts, js bundles).
-
-Example:
-[{{"url": "https://example.com/api/users", "method": "GET", "purpose": "List users"}}]
-
-Return ONLY the JSON array."""
+Exclude static resources (images, CSS, fonts, js bundles)."""
 
 
 async def discovery_node(state: AgentState) -> dict:
@@ -149,11 +143,12 @@ Go ahead — start exploring!"""
 
         all_requests = f"--- Initial ---\n{network_log}\n--- Final ---\n{final_network}"
 
-        compiled = await llm.ainvoke([
-            SystemMessage(content="You are an API discovery compiler. Output ONLY valid JSON."),
+        structured_llm = llm.with_structured_output(EndpointRegistry, method="function_calling")
+        compiled: EndpointRegistry = await structured_llm.ainvoke([
+            SystemMessage(content="You are an API discovery compiler."),
             HumanMessage(content=COMPILE_PROMPT.format(all_requests=all_requests)),
         ])
-        browser_endpoints = _parse_json(compiled.content)
+        browser_endpoints = compiled.endpoints
 
         # ════════════════════════════════════════════
         # PHASE 3 — Merge + Deduplicate
@@ -234,35 +229,6 @@ async def _handle_login(
             url=target_url, method="LOGIN",
             purpose=f"Skipped: login failed - {e}",
         ))
-
-
-def _parse_json(content: str) -> list[EndpointInfo]:
-    text = content.strip()
-    if text.startswith("```"):
-        text = text.strip("`")
-        if text.startswith("json"):
-            text = text[4:]
-        text = text.strip()
-    bracket_start = text.find("[")
-    if bracket_start >= 0:
-        text = text[bracket_start:]
-        bracket_end = text.rfind("]")
-        if bracket_end >= 0:
-            text = text[: bracket_end + 1]
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, list):
-            return [
-                EndpointInfo(
-                    url=ep.get("url", ""),
-                    method=ep.get("method", "GET"),
-                    purpose=ep.get("purpose", ""),
-                )
-                for ep in parsed
-            ]
-    except (json.JSONDecodeError, TypeError):
-        pass
-    return []
 
 
 def _deduplicate(endpoints: list[EndpointInfo]) -> list[EndpointInfo]:

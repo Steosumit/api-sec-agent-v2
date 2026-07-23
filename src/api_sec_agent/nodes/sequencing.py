@@ -1,0 +1,208 @@
+import logging
+from urllib.parse import urlparse
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from src.api_sec_agent.state import AgentState
+from src.api_sec_agent.llm import load_llm
+from src.api_sec_agent.models import WorkflowStep, WorkflowSequence, WorkflowSequenceList
+from src.api_sec_agent.prompt_tool import create_prompt_user_tool
+
+logger = logging.getLogger(__name__)
+
+DEDUCTION_PROMPT = """You are a workflow sequencing analyst. Below is a list of discovered API endpoints from a web application.
+
+ENDPOINTS:
+{endpoints_str}
+
+Analyze these endpoints and infer the top 3 most likely workflow sequences a user would follow. Consider:
+- Authentication flows (login, register, verify)
+- Resource creation flows (create, read, update, delete)
+- State dependencies (what must happen before what)
+- Business logic flows
+
+Populate the "sequences" array with exactly 3 items. Each item should have:
+- "name": short descriptive name
+- "reasoning": why this sequence makes sense given endpoint purposes and state dependencies
+- "steps": array of objects with "method", "url", "purpose"
+
+Example:
+{{
+  "sequences": [
+    {{
+      "name": "User Registration & Authentication",
+      "reasoning": "Users must register before accessing protected resources",
+      "steps": [
+        {{"method": "POST", "url": "https://example.com/api/auth/register", "purpose": "Register new user"}},
+        {{"method": "POST", "url": "https://example.com/api/auth/login", "purpose": "Login with credentials"}}
+      ]
+    }}
+  ]
+}}"""
+
+
+def _get_base_url(state: AgentState) -> str:
+    for ep in state.get("discovered_endpoints", []):
+        try:
+            parsed = urlparse(ep.url)
+            if parsed.netloc:
+                return f"{parsed.scheme}://{parsed.netloc}"
+        except Exception:
+            continue
+    return state.get("target_url", "")
+
+
+def _resolve_url(path_or_url: str, base_url: str) -> str:
+    if path_or_url.startswith(("http://", "https://")):
+        return path_or_url
+    if base_url:
+        return base_url.rstrip("/") + "/" + path_or_url.lstrip("/")
+    return path_or_url
+
+
+def _format_endpoints_for_prompt(state: AgentState) -> str:
+    lines = []
+    for ep in state["discovered_endpoints"]:
+        lines.append(f"[{ep.method}] {ep.url}  —  {ep.purpose}")
+    return "\n".join(lines) if lines else "(no endpoints discovered)"
+
+
+def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
+    endpoints_str = _format_endpoints_for_prompt(state)
+    base_url = _get_base_url(state)
+
+    structured_llm = llm.with_structured_output(WorkflowSequenceList, method="function_calling")
+
+    try:
+        result: WorkflowSequenceList = structured_llm.invoke([
+            SystemMessage(content="You are a workflow analyst."),
+            HumanMessage(content=DEDUCTION_PROMPT.format(endpoints_str=endpoints_str)),
+        ])
+    except Exception:
+        logger.exception("LLM structured output failed for workflow deduction")
+        return []
+
+    for seq in result.sequences:
+        for step in seq.steps:
+            step.url = _resolve_url(step.url, base_url)
+
+    return result.sequences[:3]
+
+
+def _sequences_display(sequences: list[WorkflowSequence]) -> str:
+    lines = ["\n========== TOP 3 WORKFLOW SEQUENCES =========="]
+    for i, seq in enumerate(sequences, 1):
+        lines.append(f"\n--- Sequence #{i}: {seq.name} ---")
+        lines.append(f"  Reasoning: {seq.reasoning}")
+        for j, step in enumerate(seq.steps, 1):
+            lines.append(f"  {j}. [{step.method}] {step.url}")
+            if step.purpose:
+                lines.append(f"     \u2192 {step.purpose}")
+    lines.append("\n============================================\n")
+    return "\n".join(lines)
+
+
+async def _collect_steps_interactively(prompt_tool, base_url: str, instruction: str, prefill: list[WorkflowStep] | None = None) -> list[dict]:
+    if prefill:
+        lines_out = [f"  {j}. [{s.method}] {s.url}  \u2014  {s.purpose}" for j, s in enumerate(prefill, 1)]
+        logger.info("Default steps:\n%s", "\n".join(lines_out))
+
+    result_steps = []
+    first = True
+    while True:
+        prompt_text = "Step {n} (METHOD /path - purpose, blank to finish): ".format(n=len(result_steps) + 1)
+        if first:
+            prompt_text = instruction + "\n" + prompt_text
+            first = False
+        line = (await prompt_tool.ainvoke({"prompt": prompt_text})).strip()
+        if not line:
+            break
+
+        parts = line.split(None, 2)
+        if len(parts) >= 2:
+            method = parts[0].upper().rstrip(":")
+            url = _resolve_url(parts[1], base_url)
+            purpose = parts[2] if len(parts) > 2 else ""
+            result_steps.append(WorkflowStep(method=method, url=url, purpose=purpose).model_dump())
+        else:
+            logger.info("Skipping unparseable step: %s", line)
+
+    return result_steps
+
+
+async def _get_user_choice(prompt_tool, sequences: list[WorkflowSequence], base_url: str) -> list[dict]:
+    msg = _sequences_display(sequences)
+    msg += """Choose an option:
+  1, 2, 3  —  Pick a sequence as-is
+  e        —  Edit sequence #1 (modify steps)
+  c        —  Enter a completely custom sequence
+
+Your choice: """
+
+    choice = (await prompt_tool.ainvoke({"prompt": msg})).strip().lower()
+
+    if choice in ("1", "2", "3"):
+        idx = int(choice) - 1
+        if idx < len(sequences):
+            return [s.model_dump() for s in sequences[idx].steps]
+
+    if choice == "e":
+        base = sequences[0] if sequences else None
+        instruction = f"""Editing Sequence #1: {base.name if base else "Custom"}
+
+Enter your desired steps, one per line, in the format:
+METHOD /path - purpose
+
+Example:
+POST /identity/api/auth/register - Register new user
+POST /identity/api/auth/login - Login
+GET /identity/api/v2/user/dashboard - Get dashboard
+
+"""
+        return await _collect_steps_interactively(prompt_tool, base_url, instruction, base.steps if base else None)
+
+    if choice == "c":
+        instruction = """Enter your custom workflow sequence, one step per line:
+METHOD /path - purpose
+
+Example:
+POST /identity/api/auth/login - Login
+GET /identity/api/v2/user/dashboard - Get dashboard
+POST /identity/api/vehicle/add - Add vehicle
+"""
+        return await _collect_steps_interactively(prompt_tool, base_url, instruction)
+
+    if sequences:
+        logger.info("Invalid choice, defaulting to sequence #1")
+        return [s.model_dump() for s in sequences[0].steps]
+
+    return []
+
+
+async def sequencing_node(state: AgentState) -> dict:
+    endpoints = state.get("discovered_endpoints", [])
+    if not endpoints:
+        logger.warning("No endpoints to sequence")
+        return {"workflow_sequence": [], "status": "done"}
+
+    prompt_tool = create_prompt_user_tool()
+    llm = load_llm()
+    base_url = _get_base_url(state)
+
+    logger.info("Deducing workflow sequences from %d endpoints", len(endpoints))
+    sequences = _deduce_sequences(state, llm)
+
+    if not sequences:
+        logger.warning("LLM returned no sequences — setting empty workflow")
+        return {"workflow_sequence": [], "status": "done"}
+
+    logger.info("LLM deduced %d workflow sequences", len(sequences))
+
+    steps = await _get_user_choice(prompt_tool, sequences, base_url)
+
+    logger.info("Workflow sequence finalized with %d steps", len(steps))
+
+    return {
+        "workflow_sequence": steps,
+        "status": "primary",
+    }

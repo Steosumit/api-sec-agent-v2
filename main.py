@@ -3,11 +3,11 @@ import argparse
 from src.api_sec_agent.graph import create_graph
 from src.api_sec_agent.state import AgentState
 
-async def run_discovery(target_url: str):
-    print(f"Starting API Discovery on: {target_url}")
-    
+async def run_pipeline(target_url: str):
+    print(f"Starting API Security Agent on: {target_url}")
+
     graph = create_graph()
-    
+
     initial_state: AgentState = {
         "target_url": target_url,
         "credentials": {},
@@ -21,20 +21,37 @@ async def run_discovery(target_url: str):
         "status": "discovery",
         "error": None,
     }
-    
+
     result = await graph.ainvoke(initial_state)
 
-    print("\n--- Discovery Complete ---")
-    print(f"Found {len(result['discovered_endpoints'])} endpoints")
-    for ep in result["discovered_endpoints"]:
+    eps = result["discovered_endpoints"]
+    workflow = result["workflow_sequence"]
+    findings = result["primary_findings"]
+
+    print(f"\n--- Pipeline Complete ---")
+    print(f"Discovered {len(eps)} endpoints")
+    for ep in eps:
         print(f"  {ep.method} {ep.url} - {ep.purpose}")
+
+    print(f"\n--- Approved Workflow ({len(workflow)} steps) ---")
+    for i, step in enumerate(workflow, 1):
+        status = step.get("response", {}).get("status_code", "")
+        status_str = f" \u2192 {status}" if status else ""
+        print(f"  {i}. [{step['method']}] {step['url']}{status_str}  \u2014  {step['purpose']}")
+
+    print(f"\n--- Primary Analysis Findings ({len(findings)}) ---")
+    for f in findings:
+        print(f"  [{f['severity'].upper()}] {f['type']}")
+        print(f"    {f['description']}")
+        if f.get("owasp_category"):
+            print(f"    OWASP: {f['owasp_category']}")
 
 def main():
     parser = argparse.ArgumentParser(description="API Security Agent")
     parser.add_argument("--url", type=str, default="http://localhost:8888", help="Target URL")
     args = parser.parse_args()
     
-    asyncio.run(run_discovery(args.url))
+    asyncio.run(run_pipeline(args.url))
 
 
 if __name__ == "__main__":

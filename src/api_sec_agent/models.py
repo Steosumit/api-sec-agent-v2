@@ -1,11 +1,100 @@
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Literal
+
+
+PRIMARY_FINDING_TYPES = Literal[
+    "information_disclosure",
+    "broken_object_level_authorization",
+    "broken_authentication",
+    "broken_function_level_authorization",
+    "mass_assignment",
+    "security_misconfiguration",
+    "excessive_data_exposure",
+    "missing_rate_limiting",
+    "improper_assets_management",
+    "server_side_request_forgery",
+    "injection",
+    "FINDING_NOT_SURE",
+    "NONE_FINDING"
+]
+
+PRIMARY_OWASP_CATEGORIES = Literal[
+    "API1:2023 - Broken Object Level Authorization",
+    "API2:2023 - Broken Authentication",
+    "API3:2023 - Broken Object Property Level Authorization",
+    "API4:2023 - Unrestricted Resource Consumption",
+    "API5:2023 - Broken Function Level Authorization",
+    "API6:2023 - Unrestricted Access to Sensitive Business Flows",
+    "API7:2023 - Server Side Request Forgery",
+    "API8:2023 - Security Misconfiguration",
+    "API9:2023 - Improper Inventory Management",
+    "API10:2023 - Unsafe Consumption of APIs",
+    "CATEGORY_NOT_SURE",
+    "CATEGORY_NONE"
+]
+
 
 class EndpointInfo(BaseModel):
     url: str = Field(..., description="The full URL of the discovered API endpoint")
     method: str = Field(..., description="The HTTP method used (e.g., GET, POST, PUT, DELETE)")
     purpose: str = Field(default="", description="Inferred purpose of the endpoint based on context")
 
+
 class EndpointRegistry(BaseModel):
     endpoints: List[EndpointInfo] = Field(default_factory=list, description="A list of discovered API endpoints")
     skipped_endpoints: List[EndpointInfo] = Field(default_factory=list, description="A list of API endpoints that were skipped due to timeouts or errors")
+
+
+class FullRequest(BaseModel):
+    method: str = Field(..., description="HTTP method used")
+    url: str = Field(..., description="The full URL the request was sent to")
+    headers: dict[str, str] = Field(default_factory=dict, description="Request headers sent")
+    body: str = Field(default="", description="Request body payload")
+
+# Maybe we will add id to match Request -> Response records together
+class FullResponse(BaseModel):
+    status_code: int = Field(..., description="HTTP status code returned")
+    headers: dict[str, str] = Field(default_factory=dict, description="Response headers received")
+    body: str = Field(default="", description="Response body content")
+
+
+class PrimaryFinding(BaseModel):
+    type: PRIMARY_FINDING_TYPES = ...
+    severity: Literal["critical", "high", "medium", "low", "info"] = "info"
+    description: str = Field(..., description="...")
+    owasp_category: PRIMARY_OWASP_CATEGORIES = ""
+    evidence: str = ""
+
+
+
+class WorkflowStep(BaseModel):
+    method: str = Field(..., description="HTTP method (GET, POST, PUT, DELETE, etc.)")
+    url: str = Field(..., description="The full URL of the step")
+    purpose: str = Field(default="", description="What this step accomplishes in the workflow")
+    request: FullRequest = Field(default_factory=lambda: FullRequest(method="", url=""), description="The full request sent for this step")
+    response: FullResponse = Field(default_factory=lambda: FullResponse(status_code=0), description="The full response received for this step")
+
+
+class WorkflowSequence(BaseModel):
+    name: str = Field(..., description="A short descriptive name for this workflow")
+    reasoning: str = Field(..., description="Why this sequence makes sense given the endpoint purposes and state dependencies")
+    steps: List[WorkflowStep] = Field(..., description="Ordered list of steps in this workflow")
+
+
+class StepResult(BaseModel):
+    step: WorkflowStep = Field(..., description="The workflow step that was executed")
+    request: FullRequest = Field(..., description="The HTTP request that was sent")
+    response: FullResponse = Field(..., description="The HTTP response that was received")
+    summary: str = Field(default="", description="LLM-generated summary of this step's purpose and behavior")
+    extracted_context: dict[str, str] = Field(default_factory=dict, description="State extracted from this step (tokens, IDs, etc.)")
+    findings: List[PrimaryFinding] = Field(default_factory=list, description="Security findings from this step")
+
+
+class WorkflowSequenceList(BaseModel):
+    sequences: list[WorkflowSequence] = Field(..., description="List of deduced workflow sequences")
+
+
+class StepEvalResult(BaseModel):
+    purpose_description: str = Field(default="", description="1-sentence description of what this step does in the application flow")
+    state_changes: dict[str, str] = Field(default_factory=dict, description="What changed (tokens, IDs, cookies)")
+    security_observations: list[PrimaryFinding] = Field(default_factory=list, description="Security observations from this step")
