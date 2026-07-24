@@ -1,12 +1,14 @@
 import logging
+from typing import Any
 from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
-from src.api_sec_agent.models import WorkflowStep, WorkflowSequence, WorkflowSequenceList
+from src.api_sec_agent.models import SequencingOutput, SequencingStep, WorkflowSequence, WorkflowStep
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
+from src.api_sec_agent.telemetry import log_llm_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -71,22 +73,35 @@ def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
     endpoints_str = _format_endpoints_for_prompt(state)
     base_url = _get_base_url(state)
 
-    structured_llm = llm.with_structured_output(WorkflowSequenceList, method="function_calling")
+    deduce_human = DEDUCTION_PROMPT.format(endpoints_str=endpoints_str)
+    structured_llm = llm.with_structured_output(SequencingOutput, method="json_mode")
 
     try:
-        result: WorkflowSequenceList = structured_llm.invoke([
+        result: SequencingOutput = structured_llm.invoke([
             SystemMessage(content="You are a workflow analyst."),
-            HumanMessage(content=DEDUCTION_PROMPT.format(endpoints_str=endpoints_str)),
+            HumanMessage(content=deduce_human),
         ])
-    except Exception:
+        log_llm_interaction(
+            source="sequencing.deduce", system_prompt="You are a workflow analyst.",
+            human_prompt=deduce_human, raw_response=result.model_dump_json(), parsed_ok=True,
+        )
+    except Exception as e:
         logger.exception("LLM structured output failed for workflow deduction")
+        log_llm_interaction(
+            source="sequencing.deduce", system_prompt="You are a workflow analyst.",
+            human_prompt=deduce_human, raw_response="", parsed_ok=False, error=str(e),
+        )
         return []
 
+    sequences = []
     for seq in result.sequences:
-        for step in seq.steps:
-            step.url = _resolve_url(step.url, base_url)
+        steps = [
+            WorkflowStep(method=s.method, url=_resolve_url(s.url, base_url), purpose=s.purpose)
+            for s in seq.steps
+        ]
+        sequences.append(WorkflowSequence(name=seq.name, reasoning=seq.reasoning, steps=steps))
 
-    return result.sequences[:3]
+    return sequences[:3]
 
 
 def _sequences_display(sequences: list[WorkflowSequence]) -> str:
@@ -179,14 +194,18 @@ POST /identity/api/vehicle/add - Add vehicle
     return []
 
 
-async def sequencing_node(state: AgentState) -> dict:
+async def sequencing_node(
+    state: AgentState,
+    llm: Any | None = None,
+    prompt_tool: Any | None = None,
+) -> dict:
     endpoints = state.get("discovered_endpoints", [])
     if not endpoints:
         logger.warning("No endpoints to sequence")
         return {"workflow_sequence": [], "status": "done"}
 
-    prompt_tool = create_prompt_user_tool()
-    llm = load_llm()
+    llm = llm or load_llm()
+    prompt_tool = prompt_tool or create_prompt_user_tool()
     base_url = _get_base_url(state)
 
     logger.info("Deducing workflow sequences from %d endpoints", len(endpoints))

@@ -8,6 +8,7 @@ from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import FullRequest, FullResponse, PrimaryFinding, StepEvalResult, WorkflowStep
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
+from src.api_sec_agent.telemetry import log_llm_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ PRIMARY_TESTING_AGENT_SYSTEM_PROMPT = """You are an API security analyst. Your j
 """
 
 
-EVAL_PROMPT = """You are an API security analyst. Analyze this API call from a workflow step.
+EVAL_PROMPT = """You are an API security analyst. Analyze this API call from a workflow step:
 
 Step {step_index}: {method} {url}
 Purpose: {purpose}
@@ -53,7 +54,7 @@ Purpose: {purpose}
 === RESPONSE ===
 {response_str}
 
-{context_str}
+Context: {context_str}
 
 Provide:
 1. "purpose_description": A concise 1-sentence description of what this step does in the application flow
@@ -192,15 +193,24 @@ async def _eval_step(
 
     logger.info("=== LLM PROMPT for step %d ===\n%s", step_index + 1, prompt)
 
-    structured_llm = llm.with_structured_output(StepEvalResult, method="function_calling")
+    # LLM
+    structured_llm = llm.with_structured_output(StepEvalResult)
 
     try:
         result: StepEvalResult = await structured_llm.ainvoke([
             SystemMessage(content=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT),
             HumanMessage(content=prompt),
         ])
-    except Exception:
+        log_llm_interaction(
+            source="primary.eval", system_prompt=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT,
+            human_prompt=prompt, raw_response=result.model_dump_json(), parsed_ok=True,
+        )
+    except Exception as e:
         logger.exception("LLM structured output failed for step %d — using fallback", step_index)
+        log_llm_interaction(
+            source="primary.eval", system_prompt=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT,
+            human_prompt=prompt, raw_response="", parsed_ok=False, error=str(e),
+        )
         return f"Step {step_index + 1}: {step.method} {step.url} — {resp.status_code}", {}, []
 
     logger.info("=== LLM RESPONSE for step %d ===\npurpose=%s  changes=%s  findings=%d",
@@ -213,14 +223,19 @@ async def _eval_step(
 
 #-------------------------------------------------------------------------------------------------------------------------------------------#
 
-async def primary_testing_node(state: AgentState) -> dict:
+async def primary_testing_node(
+    state: AgentState,
+    llm: Any | None = None,
+    prompt_tool: Any | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict:
     workflow = state.get("workflow_sequence", [])
     if not workflow:
         logger.warning("No workflow sequence to test")
         return {"status": "done"}
 
-    llm = load_llm()
-    prompt_tool = create_prompt_user_tool()
+    llm = llm or load_llm()
+    prompt_tool = prompt_tool or create_prompt_user_tool()
     target_url = state.get("target_url", "")
     credentials = state.get("credentials", {})
 
@@ -231,7 +246,8 @@ async def primary_testing_node(state: AgentState) -> dict:
     auth_headers: dict[str, str] = {}
     prompted_for_auth = False
 
-    async with httpx.AsyncClient(verify=False) as client:
+    client = http_client or httpx.AsyncClient(verify=False)
+    try:
         for i, step_dict in enumerate(workflow):
             step = WorkflowStep(**step_dict)
 
@@ -266,6 +282,9 @@ async def primary_testing_node(state: AgentState) -> dict:
                 "Step %d done: %s → %d, %d finding(s), summary: %.60s",
                 i + 1, step.url, resp.status_code, len(findings), summary,
             )
+    finally:
+        if http_client is None:
+            await client.aclose()
 
     logger.info(
         "Primary testing complete: %d steps, %d findings, %d new context entries",

@@ -15,7 +15,7 @@ PRIMARY_FINDING_TYPES = Literal[
     "server_side_request_forgery",
     "injection",
     "FINDING_NOT_SURE",
-    "NONE_FINDING"
+    "FINDING_NONE_NOT_VULNERABLE"
 ]
 
 PRIMARY_OWASP_CATEGORIES = Literal[
@@ -30,7 +30,7 @@ PRIMARY_OWASP_CATEGORIES = Literal[
     "API9:2023 - Improper Inventory Management",
     "API10:2023 - Unsafe Consumption of APIs",
     "CATEGORY_NOT_SURE",
-    "CATEGORY_NONE"
+    "CATEGORY_NONE_NOT_VULNERABLE"
 ]
 
 
@@ -66,7 +66,6 @@ class PrimaryFinding(BaseModel):
     evidence: str = ""
 
 
-
 class WorkflowStep(BaseModel):
     method: str = Field(..., description="HTTP method (GET, POST, PUT, DELETE, etc.)")
     url: str = Field(..., description="The full URL of the step")
@@ -80,6 +79,18 @@ class WorkflowSequence(BaseModel):
     reasoning: str = Field(..., description="Why this sequence makes sense given the endpoint purposes and state dependencies")
     steps: List[WorkflowStep] = Field(..., description="Ordered list of steps in this workflow")
 
+class SequencingStep(BaseModel):
+    method: str = Field(..., description="HTTP method (GET, POST, PUT, DELETE, etc.)")
+    url: str = Field(..., description="The full URL of the step")
+    purpose: str = Field(default="", description="What this step accomplishes in the workflow")
+
+class SequencingSequence(BaseModel):
+    name: str = Field(..., description="A short descriptive name for this workflow")
+    reasoning: str = Field(..., description="Why this sequence makes sense given the endpoint purposes and state dependencies")
+    steps: List[SequencingStep] = Field(..., description="Ordered list of steps in this workflow")
+
+class SequencingOutput(BaseModel):
+    sequences: list[SequencingSequence] = Field(..., description="List of deduced workflow sequences")
 
 class StepResult(BaseModel):
     step: WorkflowStep = Field(..., description="The workflow step that was executed")
@@ -89,12 +100,12 @@ class StepResult(BaseModel):
     extracted_context: dict[str, str] = Field(default_factory=dict, description="State extracted from this step (tokens, IDs, etc.)")
     findings: List[PrimaryFinding] = Field(default_factory=list, description="Security findings from this step")
 
-
-class WorkflowSequenceList(BaseModel):
-    sequences: list[WorkflowSequence] = Field(..., description="List of deduced workflow sequences")
-
-
+# Model to capture response from primary_testing_agent LLM
 class StepEvalResult(BaseModel):
     purpose_description: str = Field(default="", description="1-sentence description of what this step does in the application flow")
     state_changes: dict[str, str] = Field(default_factory=dict, description="What changed (tokens, IDs, cookies)")
     security_observations: list[PrimaryFinding] = Field(default_factory=list, description="Security observations from this step")
+
+
+
+

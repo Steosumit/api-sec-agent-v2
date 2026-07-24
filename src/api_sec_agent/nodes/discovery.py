@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 
 from decouple import config
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -11,6 +12,7 @@ from src.api_sec_agent.models import EndpointInfo, EndpointRegistry
 from src.api_sec_agent.nodes.fuzzing import discover_endpoints
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
+from src.api_sec_agent.telemetry import log_llm_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +61,18 @@ If a request has an API-like URL pattern (contains /api/, /v1/, /graphql, or sim
 Exclude static resources (images, CSS, fonts, js bundles)."""
 
 
-async def discovery_node(state: AgentState) -> dict:
+async def discovery_node(
+    state: AgentState,
+    client: PlaywrightMCPClient | None = None,
+    llm: Any | None = None,
+    prompt_tool: Any | None = None,
+) -> dict:
     target_url = state["target_url"]
 
-    client = PlaywrightMCPClient()
-    await client.start()
+    external_client = client is not None
+    if client is None:
+        client = PlaywrightMCPClient()
+        await client.start()
 
     skipped_endpoints: list[EndpointInfo] = []
     fuzzed_endpoints: list[EndpointInfo] = []
@@ -83,8 +92,8 @@ async def discovery_node(state: AgentState) -> dict:
         # ════════════════════════════════════════════
         # PHASE 2 — Browser-based crawling
         # ════════════════════════════════════════════
-        llm = load_llm()
-        prompt_tool = create_prompt_user_tool()
+        llm = llm or load_llm()
+        prompt_tool = prompt_tool or create_prompt_user_tool()
 
         try:
             await client.call_tool_with_retry("browser_navigate", {"url": target_url})
@@ -143,12 +152,25 @@ Go ahead — start exploring!"""
 
         all_requests = f"--- Initial ---\n{network_log}\n--- Final ---\n{final_network}"
 
-        structured_llm = llm.with_structured_output(EndpointRegistry, method="function_calling")
-        compiled: EndpointRegistry = await structured_llm.ainvoke([
-            SystemMessage(content="You are an API discovery compiler."),
-            HumanMessage(content=COMPILE_PROMPT.format(all_requests=all_requests)),
-        ])
-        browser_endpoints = compiled.endpoints
+        compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
+
+        structured_llm = llm.with_structured_output(EndpointRegistry, method="json_mode")
+        try:
+            compiled: EndpointRegistry = await structured_llm.ainvoke([
+                SystemMessage(content="You are an API discovery compiler."),
+                HumanMessage(content=compile_human),
+            ])
+            browser_endpoints = compiled.endpoints
+            log_llm_interaction(
+                source="discovery.compile", system_prompt="You are an API discovery compiler.",
+                human_prompt=compile_human, raw_response=compiled.model_dump_json(), parsed_ok=True,
+            )
+        except Exception as e:
+            browser_endpoints = []
+            log_llm_interaction(
+                source="discovery.compile", system_prompt="You are an API discovery compiler.",
+                human_prompt=compile_human, raw_response="", parsed_ok=False, error=str(e),
+            )
 
         # ════════════════════════════════════════════
         # PHASE 3 — Merge + Deduplicate
@@ -159,7 +181,8 @@ Go ahead — start exploring!"""
                      len(endpoints), len(fuzzed_endpoints), len(browser_endpoints), len(skipped_endpoints))
 
     finally:
-        await client.stop()
+        if not external_client:
+            await client.stop()
 
     return {
         "discovered_endpoints": endpoints,
