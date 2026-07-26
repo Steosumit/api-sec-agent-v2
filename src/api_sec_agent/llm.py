@@ -1,13 +1,12 @@
 from decouple import config
 import yaml
-from langchain_openai import ChatOpenAI
+from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
 
-def load_llm() -> ChatOpenAI:
-    return ChatOpenAI(
-        model=config("LLM_MODEL_NAME", default="tencent/hy3:free"),
-        base_url="https://openrouter.ai/api/v1",
-        api_key=config("OPENROUTER_API_KEY"),
+def load_llm() -> ChatNVIDIA:
+    return ChatNVIDIA(
+        model="mistralai/mistral-nemotron",
+        api_key=config("NIM_API_KEY"),
     )
 
 

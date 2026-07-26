@@ -154,16 +154,27 @@ Go ahead — start exploring!"""
 
         compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
 
-        structured_llm = llm.with_structured_output(EndpointRegistry, method="json_mode")
         try:
-            compiled: EndpointRegistry = await structured_llm.ainvoke([
-                SystemMessage(content="You are an API discovery compiler."),
+            response = await llm.ainvoke([
+                SystemMessage(content="You are an API discovery compiler. Output ONLY valid JSON matching the EndpointRegistry schema. No markdown, no code fences, no extra text."),
                 HumanMessage(content=compile_human),
             ])
+            raw = response.content.strip()
+            if raw.startswith("```"):
+                raw = raw.removeprefix("```").removeprefix("json").strip()
+                raw = raw.removesuffix("```").strip()
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                raw = raw[start:end+1]
+            compiled = EndpointRegistry.model_validate_json(raw)
             browser_endpoints = compiled.endpoints
+            for ep in browser_endpoints:
+                if not ep.purpose:
+                    ep.purpose = f"Browser: {ep.method} {ep.url}"
             log_llm_interaction(
                 source="discovery.compile", system_prompt="You are an API discovery compiler.",
-                human_prompt=compile_human, raw_response=compiled.model_dump_json(), parsed_ok=True,
+                human_prompt=compile_human, raw_response=response.content, parsed_ok=True,
             )
         except Exception as e:
             browser_endpoints = []
@@ -177,7 +188,7 @@ Go ahead — start exploring!"""
         # ════════════════════════════════════════════
         endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
 
-        logger.info("Discovered %d endpoint(s) total (%d fuzzed, %d browser, %d skipped)",
+        logger.info("Discovered %d endpoint(s) total: %d ffuf + %d browser + %d skipped",
                      len(endpoints), len(fuzzed_endpoints), len(browser_endpoints), len(skipped_endpoints))
 
     finally:

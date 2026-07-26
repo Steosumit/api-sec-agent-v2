@@ -1,3 +1,4 @@
+import json
 import logging
 from typing import Any
 
@@ -6,11 +7,17 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
-from src.api_sec_agent.models import FullRequest, FullResponse, PrimaryFinding, StepEvalResult, WorkflowStep
+from src.api_sec_agent.models import (
+    FullRequest, FullResponse, PrimaryFinding, StepEvalResult, WorkflowStep,
+    PRIMARY_FINDING_TYPES, PRIMARY_OWASP_CATEGORIES,
+)
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 from src.api_sec_agent.telemetry import log_llm_interaction
 
 logger = logging.getLogger(__name__)
+
+_FINDING_TYPES_STR = "\n".join(f"- \"{v}\"" for v in PRIMARY_FINDING_TYPES.__args__)
+_OWASP_CATEGORIES_STR = "\n".join(f"- \"{v}\"" for v in PRIMARY_OWASP_CATEGORIES.__args__)
 
 PRIMARY_TESTING_AGENT_SYSTEM_PROMPT = """You are an API security analyst. Your job is to identify TRUE POSITIVE security vulnerabilities.
 
@@ -36,10 +43,35 @@ PRIMARY_TESTING_AGENT_SYSTEM_PROMPT = """You are an API security analyst. Your j
 
 ## RULES
 - If you are unsure whether something is a vulnerability, use type "FINDING_NOT_SURE" / "CATEGORY_NOT_SURE"
-- If nothing is wrong, use type "NONE_FINDING" / "CATEGORY_NONE"
+- If nothing is wrong, use type "FINDING_NONE_NOT_VULNERABLE" / "CATEGORY_NONE_NOT_VULNERABLE"
 - A 401 or 403 without credentials is NEVER a vulnerability — it means the auth is WORKING
 - Be conservative: false negatives are better than false positives
 - Description must be 10 words or less
+
+## OUTPUT FORMAT — YOU MUST RETURN VALID JSON ONLY
+{{
+  "purpose_description": "string - 1 sentence describing the step",
+  "state_changes": {{}},
+  "security_observations": [
+    {{
+      "type": "exact_value_below",
+      "severity": "exact_value_below",
+      "description": "max 10 words",
+      "owasp_category": "exact_value_below",
+      "evidence": "raw evidence string"
+    }}
+  ]
+}}
+
+ALLOWED type VALUES:
+{_FINDING_TYPES_STR}
+
+ALLOWED severity VALUES: "critical", "high", "medium", "low", "info"
+
+ALLOWED owasp_category VALUES:
+{_OWASP_CATEGORIES_STR}
+
+Return ONLY valid JSON. No markdown, no code fences, no explanation.
 """
 
 
@@ -193,23 +225,61 @@ async def _eval_step(
 
     logger.info("=== LLM PROMPT for step %d ===\n%s", step_index + 1, prompt)
 
-    # LLM
-    structured_llm = llm.with_structured_output(StepEvalResult)
-
     try:
-        result: StepEvalResult = await structured_llm.ainvoke([
+        response = await llm.ainvoke([
             SystemMessage(content=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT),
             HumanMessage(content=prompt),
         ])
+        raw = response.content.strip()
+        if raw.startswith("```"):
+            raw = raw.removeprefix("```").removeprefix("json").strip()
+            raw = raw.removesuffix("```").strip()
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            raw = raw[start:end+1]
+
+        data = json.loads(raw)
+        for obs in data.get("security_observations", []):
+            owa = obs.get("owasp_category", "")
+            if owa.startswith("OWASP2021_A"):
+                code = owa.split("OWASP2021_A")[-1][:2].strip()
+                owa = f"A{code}"
+            if owa.startswith("A"):
+                code = owa.split(":")[0].split("-")[0].strip()
+                code_map = {
+                    "A01": "API1:2023 - Broken Object Level Authorization",
+                    "A02": "API2:2023 - Broken Authentication",
+                    "A03": "API3:2023 - Broken Object Property Level Authorization",
+                    "A04": "API4:2023 - Unrestricted Resource Consumption",
+                    "A05": "API5:2023 - Broken Function Level Authorization",
+                    "A06": "API6:2023 - Unrestricted Access to Sensitive Business Flows",
+                    "A07": "API7:2023 - Server Side Request Forgery",
+                    "A08": "API8:2023 - Security Misconfiguration",
+                    "A09": "API9:2023 - Improper Inventory Management",
+                    "A10": "API10:2023 - Unsafe Consumption of APIs",
+                }
+                obs["owasp_category"] = code_map.get(code, "CATEGORY_NOT_SURE")
+            if obs.get("type", "") in (
+                "FINDING_INPUT_VALIDATION", "NONE_FINDING", "FINDING_NONE", "none",
+            ):
+                obs["type"] = "FINDING_NONE_NOT_VULNERABLE"
+            sev = obs.get("severity", "info").lower()
+            sev = sev if sev in ("critical", "high", "medium", "low", "info") else "info"
+            obs["severity"] = sev
+        raw = json.dumps(data)
+
+        result = StepEvalResult.model_validate_json(raw)
         log_llm_interaction(
             source="primary.eval", system_prompt=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT,
-            human_prompt=prompt, raw_response=result.model_dump_json(), parsed_ok=True,
+            human_prompt=prompt, raw_response=response.content, parsed_ok=True,
         )
     except Exception as e:
         logger.exception("LLM structured output failed for step %d — using fallback", step_index)
+        raw_resp = response.content if "response" in dir() else ""
         log_llm_interaction(
             source="primary.eval", system_prompt=PRIMARY_TESTING_AGENT_SYSTEM_PROMPT,
-            human_prompt=prompt, raw_response="", parsed_ok=False, error=str(e),
+            human_prompt=prompt, raw_response=raw_resp, parsed_ok=False, error=str(e),
         )
         return f"Step {step_index + 1}: {step.method} {step.url} — {resp.status_code}", {}, []
 

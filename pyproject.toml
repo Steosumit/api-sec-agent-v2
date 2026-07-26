@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.12.5",
     "python-decouple>=3.8",
     "pyyaml>=6.0.3",
+    "langchain-nvidia-ai-endpoints>=1.4.3",
 ]
 
 [tool.uv]

@@ -23,17 +23,13 @@ Analyze these endpoints and infer the top 3 most likely workflow sequences a use
 - State dependencies (what must happen before what)
 - Business logic flows
 
-Populate the "sequences" array with exactly 3 items. Each item should have:
-- "name": short descriptive name
-- "reasoning": why this sequence makes sense given endpoint purposes and state dependencies
-- "steps": array of objects with "method", "url", "purpose"
+Return ONLY valid JSON matching this exact schema. No markdown, no code fences, no explanation.
 
-Example:
 {{
   "sequences": [
     {{
-      "name": "User Registration & Authentication",
-      "reasoning": "Users must register before accessing protected resources",
+      "name": "short descriptive name",
+      "reasoning": "why this sequence makes sense",
       "steps": [
         {{"method": "POST", "url": "https://example.com/api/auth/register", "purpose": "Register new user"}},
         {{"method": "POST", "url": "https://example.com/api/auth/login", "purpose": "Login with credentials"}}
@@ -43,6 +39,7 @@ Example:
 }}"""
 
 
+# Helper functions
 def _get_base_url(state: AgentState) -> str:
     for ep in state.get("discovered_endpoints", []):
         try:
@@ -69,21 +66,34 @@ def _format_endpoints_for_prompt(state: AgentState) -> str:
     return "\n".join(lines) if lines else "(no endpoints discovered)"
 
 
+def _extract_json(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.removeprefix("```").removeprefix("json").strip()
+        text = text.removesuffix("```").strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start:end+1]
+    return text
+
+
 def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
     endpoints_str = _format_endpoints_for_prompt(state)
     base_url = _get_base_url(state)
 
     deduce_human = DEDUCTION_PROMPT.format(endpoints_str=endpoints_str)
-    structured_llm = llm.with_structured_output(SequencingOutput, method="json_mode")
 
     try:
-        result: SequencingOutput = structured_llm.invoke([
-            SystemMessage(content="You are a workflow analyst."),
+        response = llm.invoke([
+            SystemMessage(content="You are a workflow analyst. Output ONLY valid JSON matching the schema described below. No markdown, no code fences, no extra text."),
             HumanMessage(content=deduce_human),
         ])
+        raw = _extract_json(response.content)
+        result = SequencingOutput.model_validate_json(raw)
         log_llm_interaction(
             source="sequencing.deduce", system_prompt="You are a workflow analyst.",
-            human_prompt=deduce_human, raw_response=result.model_dump_json(), parsed_ok=True,
+            human_prompt=deduce_human, raw_response=response.content, parsed_ok=True,
         )
     except Exception as e:
         logger.exception("LLM structured output failed for workflow deduction")
@@ -193,6 +203,7 @@ POST /identity/api/vehicle/add - Add vehicle
 
     return []
 
+#---------------------------------------------------------------------------------------------------------------#
 
 async def sequencing_node(
     state: AgentState,
