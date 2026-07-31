@@ -1,0 +1,14 @@
+services:
+  api-sec-agent:
+    build: .
+    network_mode: host
+    stdin_open: true
+    tty: true
+    env_file: .env
+    environment:
+      - TARGET_URL=${TARGET_URL:-http://localhost:8888}
+      - LLM_TELEMETRY_PATH=/app/data/llm_telemetry.jsonl
+      - DISCOVERY_RESULTS_PATH=/app/data/discovery_results.jsonl
+    volumes:
+      - /usr/share/SecLists:/usr/share/SecLists:ro
+      - ./data:/app/data
