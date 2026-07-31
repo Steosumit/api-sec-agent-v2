@@ -1,19 +1,18 @@
 import sys
-from crewai.tools import BaseTool
-from pydantic import BaseModel, Field
-from typing import Type
 
-class PromptUserInput(BaseModel):
-    prompt: str = Field(..., description="The question to display to the user")
+from langchain_core.tools import StructuredTool
 
-class PromptUserTool(BaseTool):
-    name: str = "prompt_user"
-    description: str = "Ask the user a question and get their typed response. Use this when you need credentials, registration details, or decisions from the user."
-    args_schema: Type[BaseModel] = PromptUserInput
 
-    def _run(self, prompt: str) -> str:
+def create_prompt_user_tool() -> StructuredTool:
+    async def prompt_user(prompt: str) -> str:
         print(f"\n=== AGENT ASKS ===", file=sys.stderr)
         print(f"{prompt}", file=sys.stderr)
         print(f"Your input: ", file=sys.stderr, end='', flush=True)
         response = sys.stdin.readline().strip()
         return response
+
+    return StructuredTool.from_function(
+        name="prompt_user",
+        description="Ask the user a question and get their typed response. Use when you need credentials, registration details, or decisions.",
+        coroutine=prompt_user,
+    )
