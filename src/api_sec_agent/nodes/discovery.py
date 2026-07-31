@@ -12,7 +12,7 @@ from src.api_sec_agent.models import EndpointInfo, EndpointRegistry
 from src.api_sec_agent.nodes.fuzzing import discover_endpoints
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
-from src.api_sec_agent.telemetry import log_llm_interaction
+from src.api_sec_agent.telemetry import log_discovery_result, log_llm_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,7 @@ async def discovery_node(
     client: PlaywrightMCPClient | None = None,
     llm: Any | None = None,
     prompt_tool: Any | None = None,
+    discovery_log_path: str | None = None,
 ) -> dict:
     target_url = state["target_url"]
 
@@ -104,11 +105,9 @@ async def discovery_node(
                 purpose=f"Skipped: navigation failed - {e}",
             ))
             endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
-            return {
-                "discovered_endpoints": endpoints,
-                "skipped_endpoints": skipped_endpoints,
-                "status": "sequencing" if endpoints else "done",
-            }
+            return _make_discovery_result(
+                endpoints, skipped_endpoints, discovery_log_path,
+            )
 
         network_log = await client.call_tool_with_retry(
             "browser_network_requests", {"static": False, "filter": ".*"},
@@ -195,11 +194,23 @@ Go ahead — start exploring!"""
         if not external_client:
             await client.stop()
 
-    return {
+    return _make_discovery_result(
+        endpoints, skipped_endpoints, discovery_log_path,
+    )
+
+
+def _make_discovery_result(
+    endpoints: list[EndpointInfo],
+    skipped_endpoints: list[EndpointInfo],
+    log_path: str | None = None,
+) -> dict:
+    result = {
         "discovered_endpoints": endpoints,
         "skipped_endpoints": skipped_endpoints,
         "status": "sequencing" if endpoints else "done",
     }
+    log_discovery_result(result, path=log_path)
+    return result
 
 
 async def _handle_login(
