@@ -25,7 +25,7 @@ uv sync
 The discovery agent drives a real headless browser (`@playwright/mcp`). Install its Chromium:
 
 ```bash
-uv run playwright install chromium
+ npx -y playwright@1.62.0-alpha-1783623505000 install chromium
 ```
 
 (`npx` downloads `@playwright/mcp` automatically on first run.)
