@@ -1,0 +1,51 @@
+# VCS
+.git
+.gitignore
+.gitattributes
+
+# Python / virtualenv
+.venv
+venv
+env
+ENV
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Test / coverage
+tests
+.tox
+.nose*
+
+# Tooling metadata
+.python-version
+.pyrightconfig.json
+*.egg-info
+
+# Local env & secrets
+.env
+.env.local
+
+# Runtime artifacts
+data
+*.log
+*.har
+llm_telemetry.jsonl
+discovery_results.jsonl
+temp
+.playwright-mcp/
+
+# Docs & planning artifacts
+docs
+*.excalidraw
+*.png
+
+# External target apps / repos (not part of the image)
+crAPI
+DVAPI
+JuiceShop
+LLM
+*/node_modules
+node_modules

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Security Agent</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="app">
+        <header class="header">
+            <h1>API Security Agent</h1>
+            <div class="status-bar" id="statusBar">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Disconnected</span>
+            </div>
+        </header>
+
+        <div class="main">
+            <!-- Left: Controls + Log -->
+            <div class="panel-left">
+                <div class="card" id="controlCard">
+                    <h2>Target</h2>
+                    <div class="input-group">
+                        <label for="targetUrl">URL</label>
+                        <input type="text" id="targetUrl" value="http://localhost:8888" placeholder="http://localhost:8888">
+                    </div>
+                    <div class="input-group">
+                        <label for="email">Email</label>
+                        <input type="text" id="email" placeholder="(optional)">
+                    </div>
+                    <div class="input-group">
+                        <label for="password">Password</label>
+                        <input type="password" id="password" placeholder="(optional)">
+                    </div>
+                    <button id="startBtn" class="btn btn-primary">Start Pipeline</button>
+                </div>
+
+                <div class="card">
+                    <h2>Pipeline Log</h2>
+                    <div class="log-stream" id="logStream"></div>
+                </div>
+            </div>
+
+            <!-- Right: Endpoints + Findings -->
+            <div class="panel-right">
+                <!-- Prompt area (hidden by default) -->
+                <div class="card prompt-card" id="promptCard" style="display:none;">
+                    <h2>Agent Asks</h2>
+                    <div class="prompt-text" id="promptText"></div>
+                    <div id="promptInputArea"></div>
+                </div>
+
+                <div class="card">
+                    <h2>Discovered Endpoints <span class="badge" id="endpointCount">0</span></h2>
+                    <div class="table-wrap">
+                        <table id="endpointTable">
+                            <thead>
+                                <tr><th>Method</th><th>URL</th><th>Purpose</th></tr>
+                            </thead>
+                            <tbody id="endpointBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h2>Workflow Sequence</h2>
+                    <div id="workflowSteps" class="workflow-steps"></div>
+                </div>
+
+                <div class="card">
+                    <h2>Findings <span class="badge" id="findingCount">0</span></h2>
+                    <div id="findingsList" class="findings-list"></div>
+                </div>
+
+                <div class="card" id="reportPanel" style="display:none;">
+                    <h2>Audit Report</h2>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

@@ -11,7 +11,10 @@ class AgentState(TypedDict):
     workflow_sequence: list[dict]
     context_history: Annotated[list[str], add_messages]
     primary_findings: list[dict]
+    verified_findings: list[dict]
+    auth_headers: dict[str, str]
     test_results: list[dict]
     report: str
+    report_html: str
     status: str
     error: str | None

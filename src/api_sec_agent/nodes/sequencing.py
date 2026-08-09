@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
+from src.api_sec_agent.llm_output import parse_sequencing
 from src.api_sec_agent.models import SequencingOutput, SequencingStep, WorkflowSequence, WorkflowStep
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 from src.api_sec_agent.telemetry import log_llm_interaction
@@ -66,18 +67,6 @@ def _format_endpoints_for_prompt(state: AgentState) -> str:
     return "\n".join(lines) if lines else "(no endpoints discovered)"
 
 
-def _extract_json(text: str) -> str:
-    text = text.strip()
-    if text.startswith("```"):
-        text = text.removeprefix("```").removeprefix("json").strip()
-        text = text.removesuffix("```").strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        text = text[start:end+1]
-    return text
-
-
 def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
     endpoints_str = _format_endpoints_for_prompt(state)
     base_url = _get_base_url(state)
@@ -89,12 +78,13 @@ def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
             SystemMessage(content="You are a workflow analyst. Output ONLY valid JSON matching the schema described below. No markdown, no code fences, no extra text."),
             HumanMessage(content=deduce_human),
         ])
-        raw = _extract_json(response.content)
-        result = SequencingOutput.model_validate_json(raw)
+        result = parse_sequencing(response.content).value
         log_llm_interaction(
             source="sequencing.deduce", system_prompt="You are a workflow analyst.",
-            human_prompt=deduce_human, raw_response=response.content, parsed_ok=True,
+            human_prompt=deduce_human, raw_response=response.content, parsed_ok=result is not None,
         )
+        if result is None:
+            return []
     except Exception as e:
         logger.exception("LLM structured output failed for workflow deduction")
         log_llm_interaction(
@@ -209,13 +199,14 @@ async def sequencing_node(
     state: AgentState,
     llm: Any | None = None,
     prompt_tool: Any | None = None,
+    event_broadcaster: Any | None = None,
 ) -> dict:
     endpoints = state.get("discovered_endpoints", [])
     if not endpoints:
         logger.warning("No endpoints to sequence")
         return {"workflow_sequence": [], "status": "done"}
 
-    llm = llm or load_llm()
+    llm = llm or load_llm("sequencing")
     prompt_tool = prompt_tool or create_prompt_user_tool()
     base_url = _get_base_url(state)
 

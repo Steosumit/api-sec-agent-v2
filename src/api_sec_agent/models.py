@@ -2,6 +2,8 @@ from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal
 
 
+FindingStatus = Literal["candidate", "verified", "false_positive", "needs_review"]
+
 PRIMARY_FINDING_TYPES = Literal[
     "information_disclosure",
     "broken_object_level_authorization",
@@ -64,6 +66,50 @@ class PrimaryFinding(BaseModel):
     description: str = Field(..., description="...")
     owasp_category: PRIMARY_OWASP_CATEGORIES = ""
     evidence: str = ""
+    id: str = Field(default="", description="Unique identifier for this finding")
+    status: FindingStatus = "candidate"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="Model confidence the finding is a true positive")
+    url: str = Field(default="", description="The URL/endpoint the finding was observed on")
+    method: str = Field(default="", description="HTTP method the finding was observed with")
+    verification: "VerificationResult | None" = Field(default=None, description="Result of the dual-stage verification, once run")
+
+
+class ProbeSpec(BaseModel):
+    """A crafted re-probe used to actively confirm a candidate finding."""
+    method: str = Field(..., description="HTTP method (GET, POST, PUT, DELETE, PATCH)")
+    url: str = Field(..., description="Full URL to probe")
+    body: str = Field(default="", description="Request body payload")
+    headers: dict[str, str] = Field(default_factory=dict, description="Request headers for the probe")
+    expect_status: int | None = Field(default=None, description="Expected status code that would confirm the finding (None = any)")
+    expect_match: str = Field(default="", description="Regex substring expected in the response body that would confirm the finding")
+    description: str = Field(default="", description="Human-readable description of what this probe checks")
+
+
+class VerificationResult(BaseModel):
+    verified: bool = Field(..., description="Whether the verifier confirmed the finding")
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="Verifier confidence")
+    rationale: str = Field(default="", description="Verifier reasoning for the verdict")
+    method: Literal["llm", "probe", "both"] = "llm"
+    probe_evidence: list[str] = Field(default_factory=list, description="Evidence collected from active re-probes")
+
+
+class VerifierVerdict(BaseModel):
+    """Raw structured output from the isolated verifier LLM."""
+    verdict: Literal["confirmed", "refuted", "needs_more_evidence"] = ...
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="0.0-1.0 confidence in the verdict")
+    rationale: str = Field(default="", description="Reasoning, based ONLY on the evidence provided")
+    additional_probes: list[str] = Field(default_factory=list, description="Suggested additional probes, if any")
+
+
+class ConfirmedVulnerability(BaseModel):
+    finding: PrimaryFinding = Field(..., description="The verified finding")
+    verification: VerificationResult = Field(..., description="Verification that confirmed it")
+    remediation: str = Field(default="", description="Suggested remediation guidance")
+    cvss: float = Field(default=0.0, ge=0.0, le=10.0, description="Approximate CVSS v3 score")
+
+
+_ConfirmedVulnerability = ConfirmedVulnerability
+_FindingStatus = FindingStatus
 
 
 class WorkflowStep(BaseModel):

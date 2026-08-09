@@ -12,6 +12,16 @@ RUN apt-get update \
     && rm -f /tmp/ffuf.tar.gz \
     && rm -rf /var/lib/apt/lists/*
 
+# Install nuclei (optional but recommended for the verification sandbox)
+ARG NUCLEI_VERSION=3.11.0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates unzip \
+    && curl -fsSL "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip \
+    && unzip -o /tmp/nuclei.zip -d /usr/local/bin nuclei \
+    && chmod +x /usr/local/bin/nuclei \
+    && rm -f /tmp/nuclei.zip \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install Node.js 22 LTS (playwright/python image ships Python only, no Node)
 ARG NODE_MAJOR=22
 RUN apt-get update \
@@ -40,12 +50,15 @@ RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev
 
 # Application code
 COPY src ./src
-COPY main.py ./
+COPY main.py ./main.py
+COPY main_web.py ./main_web.py
 COPY config ./config
 COPY .env.example .env.example
 
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
+
+EXPOSE 8080
 
 ENV PYTHONUNBUFFERED=1
 

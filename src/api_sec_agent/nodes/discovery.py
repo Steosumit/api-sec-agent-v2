@@ -8,8 +8,9 @@ from langgraph.prebuilt import create_react_agent
 
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
+from src.api_sec_agent.llm_output import parse_endpoint_registry
 from src.api_sec_agent.models import EndpointInfo, EndpointRegistry
-from src.api_sec_agent.nodes.fuzzing import discover_endpoints
+from src.api_sec_agent.nodes.fuzzing import discover_endpoints, nuclei_available, run_nuclei
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 from src.api_sec_agent.telemetry import log_discovery_result, log_llm_interaction
@@ -30,24 +31,25 @@ RULES:
 6. When you have explored enough, output the single word: FINISHED"""
 
 
-LOGIN_GATE_PROMPT = """Look at this page snapshot.
+AUTH_AGENT_SYSTEM_PROMPT = """You are an **authentication agent** operating a browser. Your ONLY goal is to log in to the target application (registering a new account first if one does not exist).
 
-PAGE SNAPSHOT:
-{snapshot}
+CREDENTIALS:
+- The username/email and password are provided in your task. Use exactly those.
+- Do NOT ask the user for credentials unless the task explicitly says they are missing.
 
-Does this page have a login button, "Log in" link, or "Sign in" button?
-If yes, return the exact ref of that element.
-If no, return: NONE"""
+WORKFLOW:
+1. If not already on the login page, call browser_navigate to reach it.
+2. Take a browser_snapshot to see the page.
+3. Find the login form (or a registration form if the account may not exist yet). Use browser_click to open it if a button/link is required.
+4. Fill the username/email and password fields with browser_type, then submit (browser_click the submit button, or browser_type with submit=true).
+5. If login fails because the account does not exist, first complete any registration flow using the same credentials, then log in.
+6. Verify authentication succeeded: check browser_network_requests for the auth request returning 2xx (e.g. POST /api/login -> 200), or confirm the page navigated to an authenticated area (dashboard/profile).
+7. When authenticated, output EXACTLY the single word: AUTH_OK
 
-LOGIN_FORM_PROMPT = """Look at this page snapshot. This should now show a login or registration form.
-
-PAGE SNAPSHOT:
-{snapshot}
-
-If you can see a login form with email and password fields, return:
-EMAIL_REF|PASSWORD_REF|SUBMIT_REF
-
-If you cannot see a login form, return: NONE"""
+RULES:
+- Never ask the user for secrets via prompt_user unless credentials were not supplied.
+- Never output the raw credentials or full tokens.
+- If you cannot authenticate after reasonable attempts, output: AUTH_FAILED"""
 
 COMPILE_PROMPT = """You are an API discovery compiler.
 
@@ -58,7 +60,17 @@ NETWORK REQUESTS:
 
 Populate the "endpoints" array with discovered API endpoints.
 If a request has an API-like URL pattern (contains /api/, /v1/, /graphql, or similar), include it.
-Exclude static resources (images, CSS, fonts, js bundles)."""
+Exclude static resources (images, CSS, fonts, js bundles).
+
+Return ONLY valid JSON matching this EXACT schema — no markdown, no code fences, no extra text:
+{{
+  "endpoints": [
+    {{"url": "http://localhost:8888/full/url/path", "method": "GET", "purpose": "what this endpoint does"}}
+  ]
+}}
+The "url" field MUST be the FULL absolute URL (e.g. http://localhost:8888/identity/api/v2/user/dashboard), never a relative path."""
+
+COMPILE_SYSTEM_PROMPT = "You are an API discovery compiler. Output ONLY valid JSON matching the EndpointRegistry schema. No markdown, no code fences, no extra text."
 
 
 async def discovery_node(
@@ -67,6 +79,7 @@ async def discovery_node(
     llm: Any | None = None,
     prompt_tool: Any | None = None,
     discovery_log_path: str | None = None,
+    event_broadcaster: Any | None = None,
 ) -> dict:
     target_url = state["target_url"]
 
@@ -77,6 +90,7 @@ async def discovery_node(
 
     skipped_endpoints: list[EndpointInfo] = []
     fuzzed_endpoints: list[EndpointInfo] = []
+    nuclei_endpoints: list[EndpointInfo] = []
     browser_endpoints: list[EndpointInfo] = []
 
     try:
@@ -91,9 +105,19 @@ async def discovery_node(
             logger.info("WORDLIST_PATH not set — skipping ffuf fuzzing")
 
         # ════════════════════════════════════════════
+        # PHASE 1.5 — nuclei template scanning (optional)
+        # ════════════════════════════════════════════
+        nuclei_templates = config("NUCLEI_TEMPLATES", default="")
+        if nuclei_available():
+            nuclei_endpoints = await run_nuclei(target_url, nuclei_templates)
+            logger.info("nuclei discovered %d endpoint(s)", len(nuclei_endpoints))
+        else:
+            logger.info("nuclei not available — skipping template scanning")
+
+        # ════════════════════════════════════════════
         # PHASE 2 — Browser-based crawling
         # ════════════════════════════════════════════
-        llm = llm or load_llm()
+        llm = llm or load_llm("discovery")
         prompt_tool = prompt_tool or create_prompt_user_tool()
 
         try:
@@ -151,44 +175,15 @@ Go ahead — start exploring!"""
 
         all_requests = f"--- Initial ---\n{network_log}\n--- Final ---\n{final_network}"
 
-        compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
-
-        try:
-            response = await llm.ainvoke([
-                SystemMessage(content="You are an API discovery compiler. Output ONLY valid JSON matching the EndpointRegistry schema. No markdown, no code fences, no extra text."),
-                HumanMessage(content=compile_human),
-            ])
-            raw = response.content.strip()
-            if raw.startswith("```"):
-                raw = raw.removeprefix("```").removeprefix("json").strip()
-                raw = raw.removesuffix("```").strip()
-            start = raw.find("{")
-            end = raw.rfind("}")
-            if start != -1 and end != -1 and end > start:
-                raw = raw[start:end+1]
-            compiled = EndpointRegistry.model_validate_json(raw)
-            browser_endpoints = compiled.endpoints
-            for ep in browser_endpoints:
-                if not ep.purpose:
-                    ep.purpose = f"Browser: {ep.method} {ep.url}"
-            log_llm_interaction(
-                source="discovery.compile", system_prompt="You are an API discovery compiler.",
-                human_prompt=compile_human, raw_response=response.content, parsed_ok=True,
-            )
-        except Exception as e:
-            browser_endpoints = []
-            log_llm_interaction(
-                source="discovery.compile", system_prompt="You are an API discovery compiler.",
-                human_prompt=compile_human, raw_response="", parsed_ok=False, error=str(e),
-            )
+        browser_endpoints, _, _ = await compile_endpoints(llm, all_requests, target_url)
 
         # ════════════════════════════════════════════
         # PHASE 3 — Merge + Deduplicate
         # ════════════════════════════════════════════
-        endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
+        endpoints = _deduplicate(fuzzed_endpoints + nuclei_endpoints + browser_endpoints)
 
-        logger.info("Discovered %d endpoint(s) total: %d ffuf + %d browser + %d skipped",
-                     len(endpoints), len(fuzzed_endpoints), len(browser_endpoints), len(skipped_endpoints))
+        logger.info("Discovered %d endpoint(s) total: %d ffuf + %d nuclei + %d browser + %d skipped",
+                     len(endpoints), len(fuzzed_endpoints), len(nuclei_endpoints), len(browser_endpoints), len(skipped_endpoints))
 
     finally:
         if not external_client:
@@ -213,6 +208,124 @@ def _make_discovery_result(
     return result
 
 
+async def run_browser_auth(
+    client: PlaywrightMCPClient,
+    llm: Any,
+    prompt_tool: Any,
+    credentials: dict[str, str],
+    target_url: str,
+    max_steps: int = 8,
+) -> dict[str, str]:
+    """Log in (or register + log in) through the browser via a ReAct authentication agent.
+
+    Delegates the whole login/registration flow to the React browser agent, then
+    extracts the resulting session cookie/token from the browser.
+
+    Returns a header dict ({"Cookie": ...} or {"Authorization": ...}) reused for
+    raw-HTTP requests, or {} if authentication could not be completed.
+    """
+    username = credentials.get("username") or credentials.get("email") or ""
+    password = credentials.get("password") or ""
+
+    if not username:
+        username = await prompt_tool.ainvoke({"prompt": f"Enter username or email for {target_url}:"})
+    if not password:
+        password = await prompt_tool.ainvoke({"prompt": "Enter password:"})
+
+    playwright_tools = client.get_langchain_tools()
+    all_tools = [*playwright_tools, prompt_tool]
+    auth_agent = create_react_agent(llm, all_tools, prompt=AUTH_AGENT_SYSTEM_PROMPT)
+
+    task = f"""Target: {target_url}
+
+Authenticate with the following credentials:
+  username/email: {username}
+  password: {password}
+
+Register the account first if it does not exist, then log in. Verify authentication succeeded, then output AUTH_OK."""
+
+    logger.info("Starting React browser authentication for %s", target_url)
+
+    try:
+        await auth_agent.ainvoke(
+            {"messages": [("human", task)]},
+            {"recursion_limit": max_steps * 2},
+        )
+    except Exception as e:
+        logger.warning("Authentication agent ended: %s", e)
+
+    return await _extract_browser_session(client, target_url)
+
+
+async def _extract_browser_session(browser_client: PlaywrightMCPClient, target_url: str) -> dict[str, str]:
+    """Read cookies/token from the browser session and map them to HTTP headers."""
+    if browser_client.has_tool("browser_cookie_list"):
+        cookies_text = ""
+        try:
+            cookies_text = await browser_client.call_tool_with_retry("browser_cookie_list", {"url": target_url})
+        except RuntimeError as e:
+            logger.debug("browser_cookie_list failed: %s", e)
+
+        if cookies_text:
+            for line in cookies_text.splitlines():
+                low = line.lower()
+                if "auth" in low or "session" in low or "token" in low or "jwt" in low:
+                    if "=" in line:
+                        name, _, rest = line.partition("=")
+                        value = rest.split()[0].strip().rstrip(";").strip('"')
+                        name = name.strip().strip('"')
+                        if name and value:
+                            logger.info("Browser session cookie extracted: %s", name)
+                            return {"Cookie": f"{name}={value}"}
+
+    if browser_client.has_tool("browser_evaluate"):
+        try:
+            eval_out = await browser_client.call_tool_with_retry(
+                "browser_evaluate", {"function": "() => document.cookie"},
+            )
+            cookies = _parse_cookie_string(eval_out)
+            if cookies:
+                logger.info("Browser session cookies found: %s", sorted(cookies.keys()))
+            for pref in ("auth", "session", "token", "jwt", "__session"):
+                if pref in cookies:
+                    logger.info("Browser session cookie extracted: %s", pref)
+                    return {"Cookie": f"{pref}={cookies[pref]}"}
+            for name, value in cookies.items():
+                if any(k in name.lower() for k in ("id", "sid", "user")):
+                    return {"Cookie": f"{name}={value}"}
+            if cookies:
+                first = next(iter(cookies.items()))
+                logger.info("Browser cookie extracted (no auth marker found): %s", first[0])
+                return {"Cookie": f"{first[0]}={first[1]}"}
+        except RuntimeError as e:
+            logger.debug("browser_evaluate document.cookie failed: %s", e)
+
+    return {}
+
+
+def _parse_cookie_string(text: str) -> dict[str, str]:
+    """Parse cookie text (possibly wrapped in MCP result markup) into a name->value map."""
+    if not text:
+        return {}
+    body = text
+    if "document.cookie" in body:
+        for line in body.splitlines():
+            s = line.strip().lstrip('"')
+            if "=" in s and (";" in s or s.count("=") >= 1):
+                body = s
+                break
+    body = body.split("```")[0].strip().strip('"')
+    result: dict[str, str] = {}
+    for part in body.split(";"):
+        if "=" in part:
+            k, _, v = part.partition("=")
+            k = k.strip().strip('"')
+            v = v.strip().strip('"')
+            if k:
+                result[k] = v
+    return result
+
+
 async def _handle_login(
     client: PlaywrightMCPClient,
     llm: any,
@@ -222,57 +335,17 @@ async def _handle_login(
     credentials: dict[str, str],
     skipped_endpoints: list[EndpointInfo],
 ) -> None:
-    login_detect = await llm.ainvoke([
-        SystemMessage(content="You are a web analyst. Be concise."),
-        HumanMessage(content=LOGIN_GATE_PROMPT.format(snapshot=snapshot)),
-    ])
-    gate_ref = login_detect.content.strip()
-    logger.info("Login gate check: %s", gate_ref[:60])
+    """Delegate login/registration entirely to the React browser agent.
 
-    if gate_ref.upper() == "NONE":
-        return
-
-    try:
-        await client.call_tool_with_retry("browser_click", {"target": gate_ref})
-        await asyncio.sleep(1.5)
-    except RuntimeError as e:
-        logger.warning("Login gate click failed: %s", e)
-        return
-
-    new_snapshot = await client.call_tool_with_retry("browser_snapshot", {})
-    form_detect = await llm.ainvoke([
-        SystemMessage(content="You are a web analyst. Be concise."),
-        HumanMessage(content=LOGIN_FORM_PROMPT.format(snapshot=new_snapshot)),
-    ])
-    form_text = form_detect.content.strip()
-    logger.info("Login form detection: %s", form_text[:80])
-
-    if form_text.upper() == "NONE":
-        logger.info("No login form found after clicking gate")
-        return
-
-    parts = form_text.split("|")
-    if len(parts) < 3:
-        logger.warning("Could not parse login form refs from: %s", form_text)
-        return
-
-    email_ref, password_ref, submit_ref = parts[0].strip(), parts[1].strip(), parts[2].strip()
-
-    email = credentials.get("email") or await prompt_tool.ainvoke({"prompt": f"Enter email for {target_url}:"})
-    password = credentials.get("password") or await prompt_tool.ainvoke({"prompt": "Enter password:"})
-
-    try:
-        await client.call_tool_with_retry("browser_type", {"target": email_ref, "text": email})
-        await client.call_tool_with_retry("browser_type", {"target": password_ref, "text": password, "submit": True})
-        await asyncio.sleep(1)
-        await client.call_tool_with_retry("browser_click", {"target": submit_ref})
-        await asyncio.sleep(POST_LOGIN_WAIT)
-        logger.info("Login completed")
-    except RuntimeError as e:
-        logger.warning("Login flow failed: %s", e)
+    Kept as a thin wrapper so callers (server UI, discovery node) keep a stable
+    signature while the actual auth is performed by the ReAct agent.
+    """
+    headers = await run_browser_auth(client, llm, prompt_tool, credentials, target_url)
+    if not headers:
+        logger.warning("Browser authentication produced no session")
         skipped_endpoints.append(EndpointInfo(
             url=target_url, method="LOGIN",
-            purpose=f"Skipped: login failed - {e}",
+            purpose="Skipped: browser auth produced no session",
         ))
 
 
@@ -285,3 +358,58 @@ def _deduplicate(endpoints: list[EndpointInfo]) -> list[EndpointInfo]:
             seen.add(key)
             result.append(ep)
     return result
+
+
+async def compile_endpoints(
+    llm: Any,
+    all_requests: str,
+    base_url: str,
+) -> tuple[list[EndpointInfo], str, bool]:
+    """Extract browser-discovered endpoints from captured network requests.
+
+    Returns (endpoints, raw_response, parsed_ok). On validation failure it
+    retries once with a corrective prompt before giving up.
+    """
+    compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
+
+    async def _attempt(human_prompt: str) -> tuple[list[EndpointInfo], str, bool]:
+        response = await llm.ainvoke([
+            SystemMessage(content=COMPILE_SYSTEM_PROMPT),
+            HumanMessage(content=human_prompt),
+        ])
+        raw_content = response.content
+        result = parse_endpoint_registry(raw_content)
+        if not result.ok:
+            logger.info("compile attempt failed: %s", "; ".join(result.warnings))
+            return [], raw_content, False
+
+        endpoints = result.value.endpoints
+        for ep in endpoints:
+            if not ep.purpose:
+                ep.purpose = f"Browser: {ep.method} {ep.url}"
+        return endpoints, raw_content, True
+
+    endpoints, raw_response, ok = await _attempt(compile_human)
+    if ok:
+        log_llm_interaction(
+            source="discovery.compile", system_prompt=COMPILE_SYSTEM_PROMPT,
+            human_prompt=compile_human, raw_response=raw_response, parsed_ok=True,
+        )
+        return endpoints, raw_response, True
+
+    corrective = (
+        "Your previous response failed to parse. Return ONLY valid JSON in this EXACT shape:\n"
+        '{"endpoints": [{"url": "http://HOST:PORT/full/url/path", "method": "GET", '
+        '"purpose": "what it does"}]}\n'
+        'Use the "url" key with the FULL absolute URL — never "path" or a relative URL.\n\n'
+        "NETWORK REQUESTS:\n" + all_requests
+    )
+
+    endpoints, raw_response2, ok2 = await _attempt(corrective)
+    log_llm_interaction(
+        source="discovery.compile", system_prompt=COMPILE_SYSTEM_PROMPT,
+        human_prompt=corrective, raw_response=raw_response2 or raw_response,
+        parsed_ok=ok2,
+        error=None if ok2 else "compile retry failed",
+    )
+    return endpoints, raw_response2 or raw_response, ok2

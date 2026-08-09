@@ -1,12 +1,40 @@
 from decouple import config
 import yaml
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
+from langchain_openai import ChatOpenAI
 
 
-def load_llm() -> ChatNVIDIA:
-    return ChatNVIDIA(
-        model="mistralai/mistral-nemotron",
-        api_key=config("NIM_API_KEY"),
+OMNIROUTE_BASE_URL = "http://localhost:20128/v1"
+OMNIROUTE_MODEL = "oc/deepseek-v4-flash-free"
+OMNIROUTE_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
+
+
+def load_llm(node_name: str) -> ChatOpenAI:
+    if node_name in ("discovery", "sequencing"):
+        return ChatOpenAI(
+            model=config("OMNIROUTE_MODEL", default=OMNIROUTE_MODEL),
+            base_url=config("OMNIROUTE_BASE_URL", default=OMNIROUTE_BASE_URL),
+            api_key=config("OMNIROUTE_API_KEY", default=OMNIROUTE_API_KEY),
+            temperature=0.0,
+        )
+    elif node_name in ("secondary_testing", "verification"):
+        return ChatOpenAI(
+            model=config("OMNIROUTE_MODEL", default=OMNIROUTE_MODEL),
+            base_url=config("OMNIROUTE_BASE_URL", default=OMNIROUTE_BASE_URL),
+            api_key=config("OMNIROUTE_API_KEY", default=OMNIROUTE_API_KEY),
+            temperature=0.0,
+        )
+    elif node_name == "primary_testing":
+        return ChatOpenAI(
+            model=config("OMNIROUTE_MODEL", default=OMNIROUTE_MODEL),
+            base_url=config("OMNIROUTE_BASE_URL", default=OMNIROUTE_BASE_URL),
+            api_key=config("OMNIROUTE_API_KEY", default=OMNIROUTE_API_KEY),
+            temperature=0.0,
+            top_p=0.3,
+        )
+    return ChatOpenAI(
+        model=config("OMNIROUTE_MODEL", default=OMNIROUTE_MODEL),
+        base_url=config("OMNIROUTE_BASE_URL", default=OMNIROUTE_BASE_URL),
+        api_key=config("OMNIROUTE_API_KEY", default=OMNIROUTE_API_KEY),
     )
 
 

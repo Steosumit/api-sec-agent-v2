@@ -68,3 +68,7 @@ llm_telemetry.jsonl
 
 # Integrations
 temp/
+
+# External tools 
+./crAPI/
+./DVAPI/

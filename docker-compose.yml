@@ -2,13 +2,25 @@ services:
   api-sec-agent:
     build: .
     network_mode: host
+    privileged: true
     stdin_open: true
     tty: true
     env_file: .env
+    shm_size: "2gb"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+      - SYS_ADMIN
+      - SYS_PTRACE
     environment:
       - TARGET_URL=${TARGET_URL:-http://localhost:8888}
       - LLM_TELEMETRY_PATH=/app/data/llm_telemetry.jsonl
       - DISCOVERY_RESULTS_PATH=/app/data/discovery_results.jsonl
+      - MODE=${MODE:-cli}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://localhost:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-dolphin3-cyber}
+      - NIM_API_KEY=${NIM_API_KEY:-}
+      - WORDLIST_PATH=${WORDLIST_PATH:-/usr/share/SecLists/Discovery/Web-Content/common.txt}
     volumes:
       - /usr/share/SecLists:/usr/share/SecLists:ro
       - ./data:/app/data

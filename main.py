@@ -1,16 +1,19 @@
 import asyncio
 import argparse
+import logging
 from src.api_sec_agent.graph import create_graph
 from src.api_sec_agent.state import AgentState
 
-async def run_pipeline(target_url: str):
+logger = logging.getLogger(__name__)
+
+async def run_pipeline(target_url: str, credentials: dict[str, str]):
     print(f"Starting API Security Agent on: {target_url}")
 
     graph = create_graph()
 
     initial_state: AgentState = {
         "target_url": target_url,
-        "credentials": {},
+        "credentials": credentials,
         "discovered_endpoints": [],
         "skipped_endpoints": [],
         "workflow_sequence": [],
@@ -27,6 +30,8 @@ async def run_pipeline(target_url: str):
     eps = result["discovered_endpoints"]
     workflow = result["workflow_sequence"]
     findings = result["primary_findings"]
+    verified = result.get("verified_findings", [])
+    report = result.get("report", "")
 
     print(f"\n--- Pipeline Complete ---")
     print(f"Discovered {len(eps)} endpoints")
@@ -46,12 +51,35 @@ async def run_pipeline(target_url: str):
         if f.get("owasp_category"):
             print(f"    OWASP: {f['owasp_category']}")
 
+    print(f"\n--- Verified Findings ({len(verified)}) ---")
+    for v in verified:
+        vf = v.get("verification") or {}
+        v_ok = vf.get("verified", False)
+        verdict = vf.get("verdict") or v.get("status")
+        status = "CONFIRMED" if v_ok else ("FALSE POSITIVE" if verdict == "false_positive" else "NEEDS REVIEW")
+        print(f"  [{status}] {v['type']}  (confidence {vf.get('confidence', '?')})")
+        print(f"    {v['url']}")
+        print(f"    {vf.get('rationale', '')}")
+
+    confirmed = [v for v in verified if (v.get("verification") or {}).get("verified")]
+    print(f"\n--- Markdown report ready ({len(confirmed)} confirmed) ---")
+    if report:
+        print(report[:1200])
+
 def main():
     parser = argparse.ArgumentParser(description="API Security Agent")
     parser.add_argument("--url", type=str, default="http://localhost:8888", help="Target URL")
+    parser.add_argument("--username", type=str, default="", help="Login username or email")
+    parser.add_argument("--password", type=str, default="", help="Login password")
     args = parser.parse_args()
-    
-    asyncio.run(run_pipeline(args.url))
+
+    credentials: dict[str, str] = {}
+    if args.username:
+        credentials["username"] = args.username
+    if args.password:
+        credentials["password"] = args.password
+
+    asyncio.run(run_pipeline(args.url, credentials))
 
 
 if __name__ == "__main__":

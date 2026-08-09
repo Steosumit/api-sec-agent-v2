@@ -34,6 +34,7 @@ def log_llm_interaction(
     raw_response: str,
     parsed_ok: bool,
     error: str | None = None,
+    canonical_output: str = "",
 ):
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -43,6 +44,7 @@ def log_llm_interaction(
         "raw_response": raw_response,
         "parsed_ok": parsed_ok,
         "error": error,
+        "canonical_output": canonical_output,
     }
     _write_jsonl(record, LLM_TELEMETRY_PATH)
 
