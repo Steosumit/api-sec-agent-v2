@@ -7,8 +7,15 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-LLM_TELEMETRY_PATH = config("LLM_TELEMETRY_PATH", default="llm_telemetry.jsonl")
-DISCOVERY_RESULTS_PATH = config("DISCOVERY_RESULTS_PATH", default="discovery_results.jsonl")
+from pathlib import Path
+
+LLM_TELEMETRY_PATH = config("LLM_TELEMETRY_PATH", default=".")
+DISCOVERY_RESULTS_PATH = config("DISCOVERY_RESULTS_PATH", default=".")
+LOOP_TELEMETRY_PATH = config("LOOP_TELEMETRY_PATH", default=".")
+
+LLM_TELEMETRY_FILE = str(Path(LLM_TELEMETRY_PATH) / "llm_telemetry.jsonl")
+DISCOVERY_TELEMETRY_FILE = str(Path(DISCOVERY_RESULTS_PATH) / "discovery_results.jsonl")
+LOOP_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "verify_loop_telemetry.jsonl")
 
 
 def _json_default(obj):
@@ -35,6 +42,8 @@ def log_llm_interaction(
     parsed_ok: bool,
     error: str | None = None,
     canonical_output: str = "",
+    tool_calls: list | None = None,
+    turn: int | None = None,
 ):
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -45,8 +54,10 @@ def log_llm_interaction(
         "parsed_ok": parsed_ok,
         "error": error,
         "canonical_output": canonical_output,
+        "tool_calls": tool_calls,
+        "turn": turn,
     }
-    _write_jsonl(record, LLM_TELEMETRY_PATH)
+    _write_jsonl(record, LLM_TELEMETRY_FILE)
 
 
 def log_discovery_result(result: dict, path: str | None = None) -> dict:
@@ -55,5 +66,31 @@ def log_discovery_result(result: dict, path: str | None = None) -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         **result,
     }
-    _write_jsonl(record, path or DISCOVERY_RESULTS_PATH)
+    _write_jsonl(record, path or DISCOVERY_TELEMETRY_FILE)
     return result
+
+
+def log_loop_record(
+    phase: str,
+    finding_id: str,
+    tool: str | None = None,
+    args: dict | None = None,
+    observation: str | None = None,
+    ms: float | None = None,
+    extra: dict | None = None,
+) -> None:
+    """Append one stage of a ReAct verification loop to the loop telemetry file.
+
+    phase ∈ {contextualize, command, tool_call, observe, verdict}
+    """
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "phase": phase,
+        "finding_id": finding_id,
+        "tool": tool,
+        "args": args,
+        "observation": observation,
+        "ms": ms,
+        **(extra or {}),
+    }
+    _write_jsonl(record, LOOP_TELEMETRY_FILE)

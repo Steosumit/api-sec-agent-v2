@@ -264,6 +264,27 @@ def _validate_step_eval(data: dict[str, Any], warnings: list[str]) -> StepEvalRe
         return None
 
 
+def _normalize_state_changes(state_changes: dict[str, Any]) -> dict[str, str]:
+    """Coerce every state_changes value to a string.
+
+    The model occasionally emits booleans/numbers/nested objects for state
+    changes (e.g. `"database_populated": true`), which fail `dict[str, str]`
+    validation. Scalars become str(), containers are JSON-serialized.
+    """
+    normalized: dict[str, str] = {}
+    for key, value in state_changes.items():
+        if isinstance(value, str):
+            normalized[key] = value
+        elif isinstance(value, (dict, list)):
+            try:
+                normalized[key] = json.dumps(value)
+            except (TypeError, ValueError):
+                normalized[key] = str(value)
+        else:
+            normalized[key] = str(value)
+    return normalized
+
+
 def _scan_raw_observations(raw: str) -> list[dict[str, Any]]:
     """Recover observation objects directly from the raw string.
 
@@ -315,6 +336,9 @@ def parse_step_eval(raw: str) -> ParseResult:
             data = parsed
     except (json.JSONDecodeError, ValueError):
         pass
+
+    if data is not None and isinstance(data.get("state_changes"), dict):
+        data["state_changes"] = _normalize_state_changes(data["state_changes"])
 
     if data is not None:
         observations, obs_warnings = _parse_observations_loose(data)

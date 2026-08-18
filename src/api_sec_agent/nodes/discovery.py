@@ -1,7 +1,12 @@
 import asyncio
+import json
 import logging
+import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
+import httpx
+import yaml
 from decouple import config
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
@@ -20,15 +25,159 @@ logger = logging.getLogger(__name__)
 MAX_EXPLORATION_STEPS = 8
 POST_LOGIN_WAIT = 3.0
 
+_INTERACTIVE_RE = re.compile(
+    r"\b(?:button|link|textbox|combobox|checkbox|radio|menuitem|listbox|searchbox|tab|option)\b"
+    r"|role\s*=\s*[\"']?(?:button|link|textbox|combobox|menu|tab)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_interactive_elements(snapshot: str) -> bool:
+    """Return True if the accessibility snapshot exposes any clickable/typeable UI.
+
+    Plain-text/JSON pages (e.g. a bare API server) expose no such roles, so we
+    can cheaply skip browser exploration without burning LLM turns.
+    """
+    if not snapshot:
+        return False
+    return bool(_INTERACTIVE_RE.search(snapshot))
+
+
+_SPEC_PROBE_PATHS = [
+    "/openapi.json",
+    "/swagger.json",
+    "/swagger/v1/swagger.json",
+    "/api-docs",
+    "/v3/api-docs",
+    "/api/openapi.json",
+]
+
+_HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+
+
+def _resolve_openapi_base(spec: dict, target_url: str) -> str:
+    """Resolve the base URL a spec's paths are relative to.
+
+    Prefers OpenAPI 3 `servers[0].url`, falls back to Swagger 2 `basePath`,
+    then the target URL itself. Absolute server URLs are used as-is.
+    """
+    prefix = ""
+    servers = spec.get("servers") or []
+    if isinstance(servers, list) and servers and isinstance(servers[0], dict):
+        prefix = servers[0].get("url") or ""
+    if not prefix and isinstance(spec.get("basePath"), str):
+        prefix = spec["basePath"]
+
+    if not prefix:
+        return target_url.rstrip("/")
+    if prefix.startswith(("http://", "https://")):
+        return prefix.rstrip("/")
+    origin = _origin(target_url)
+    stripped = prefix.strip("/")
+    return f"{origin}/{stripped}" if stripped else origin
+
+
+def _parse_openapi_endpoints(spec: dict, base_url: str) -> list[EndpointInfo]:
+    """Convert an OpenAPI/Swagger spec (JSON/YAML dict) into EndpointInfo items."""
+    paths = spec.get("paths")
+    if not isinstance(paths, dict):
+        return []
+
+    base = _resolve_openapi_base(spec, base_url)
+    endpoints: list[EndpointInfo] = []
+
+    for path, item in paths.items():
+        if not isinstance(item, dict):
+            continue
+        for method, op in item.items():
+            if method.lower() not in _HTTP_METHODS or not isinstance(op, dict):
+                continue
+            full_url = f"{base}/{path.lstrip('/')}"
+            tags = op.get("tags") or []
+            tag_prefix = f"[{', '.join(tags)}] " if isinstance(tags, list) and tags else ""
+            purpose = (op.get("summary") or op.get("description") or op.get("operationId") or "").strip()
+            endpoints.append(EndpointInfo(
+                url=full_url,
+                method=method.upper(),
+                purpose=f"{tag_prefix}{purpose}".strip() or f"OpenAPI {method.upper()} {path}",
+            ))
+
+    return endpoints
+
+
+def _parse_spec_text(text: str) -> dict:
+    """Parse a spec payload as JSON, falling back to YAML."""
+    if not text or not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, ValueError):
+        pass
+    try:
+        data = yaml.safe_load(text)
+        return data if isinstance(data, dict) else {}
+    except yaml.YAMLError:
+        return {}
+
+
+async def _fetch_spec_from_source(source: str) -> dict:
+    """Fetch/read a spec from a URL or local file path and parse it."""
+    if source.startswith(("http://", "https://")):
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as c:
+            resp = await c.get(source)
+            resp.raise_for_status()
+            return _parse_spec_text(resp.text)
+    with open(source, encoding="utf-8") as f:
+        return _parse_spec_text(f.read())
+
+
+async def _ingest_openapi_endpoints(target_url: str) -> list[EndpointInfo]:
+    """Load endpoints directly from an OpenAPI spec.
+
+    Uses the OPENAPI_SPEC config (URL or local file path) when set; otherwise
+    auto-probes standard spec locations on the target.
+    """
+    source = config("OPENAPI_SPEC", default="").strip()
+
+    if source:
+        logger.info("Loading OpenAPI spec from OPENAPI_SPEC=%s", source)
+        try:
+            spec = await _fetch_spec_from_source(source)
+        except (OSError, httpx.HTTPError, ValueError) as e:
+            logger.warning("Failed to load OpenAPI spec from %s: %s", source, e)
+            spec = {}
+    else:
+        spec = {}
+        for probe in _SPEC_PROBE_PATHS:
+            url = target_url.rstrip("/") + probe
+            try:
+                spec = await _fetch_spec_from_source(url)
+            except (httpx.HTTPError, OSError, ValueError) as e:
+                logger.debug("OpenAPI probe %s failed: %s", url, e)
+                continue
+            if spec:
+                logger.info("Found OpenAPI spec at %s", url)
+                break
+
+    return _parse_openapi_endpoints(spec, target_url)
+
+
 EXPLORATION_SYSTEM_PROMPT = """You are an API discovery **explorer** on a web page. Your ONLY goal is to click around and trigger network requests.
 
 RULES:
 1. You are already on the page — DO NOT call browser_navigate.
-2. Take a snapshot to see the page. Click buttons, links, list items, cards, tabs.
+2. Take a snapshot to see the page. Hunt for interactive elements: links, buttons, tabs, menus, list items, cards, accordions, forms, search boxes.
 3. After every click, call browser_network_requests(static=False) to collect what was triggered.
 4. If you see a form with login fields, use prompt_user to get credentials then type and submit.
-5. Keep exploring — click 3-5 different elements to trigger different API calls.
-6. When you have explored enough, output the single word: FINISHED"""
+5. Click through different elements — forms, dropdowns, cards, nav links — to trigger different API calls. If clicking one element only reloads the same page, move on to another.
+6. If the snapshot contains NO links, buttons, or other clickable elements, output the single word: NO_UI
+7. When you have explored enough, output the single word: FINISHED"""
 
 
 AUTH_AGENT_SYSTEM_PROMPT = """You are an **authentication agent** operating a browser. Your ONLY goal is to log in to the target application (registering a new account first if one does not exist).
@@ -91,6 +240,7 @@ async def discovery_node(
     skipped_endpoints: list[EndpointInfo] = []
     fuzzed_endpoints: list[EndpointInfo] = []
     nuclei_endpoints: list[EndpointInfo] = []
+    openapi_endpoints: list[EndpointInfo] = []
     browser_endpoints: list[EndpointInfo] = []
 
     try:
@@ -115,6 +265,12 @@ async def discovery_node(
             logger.info("nuclei not available — skipping template scanning")
 
         # ════════════════════════════════════════════
+        # PHASE 1.75 — OpenAPI spec ingestion
+        # ════════════════════════════════════════════
+        openapi_endpoints = await _ingest_openapi_endpoints(target_url)
+        logger.info("openapi discovered %d endpoint(s)", len(openapi_endpoints))
+
+        # ════════════════════════════════════════════
         # PHASE 2 — Browser-based crawling
         # ════════════════════════════════════════════
         llm = llm or load_llm("discovery")
@@ -128,7 +284,7 @@ async def discovery_node(
                 url=target_url, method="NAV",
                 purpose=f"Skipped: navigation failed - {e}",
             ))
-            endpoints = _deduplicate(fuzzed_endpoints + browser_endpoints)
+            endpoints = _deduplicate(fuzzed_endpoints + openapi_endpoints + browser_endpoints)
             return _make_discovery_result(
                 endpoints, skipped_endpoints, discovery_log_path,
             )
@@ -138,10 +294,18 @@ async def discovery_node(
         )
         snapshot = await client.call_tool_with_retry("browser_snapshot", {})
 
-        await _handle_login(
-            client, llm, prompt_tool, snapshot, target_url,
-            state.get("credentials", {}), skipped_endpoints,
-        )
+        has_ui = _has_interactive_elements(snapshot)
+        if not has_ui:
+            logger.info(
+                "No interactive elements in snapshot — skipping browser login/exploration for %s",
+                target_url,
+            )
+
+        if has_ui:
+            await _handle_login(
+                client, llm, prompt_tool, snapshot, target_url,
+                state.get("credentials", {}), skipped_endpoints,
+            )
 
         playwright_tools = client.get_langchain_tools()
         all_tools = [*playwright_tools, prompt_tool]
@@ -160,14 +324,19 @@ NETWORK REQUESTS SO FAR:
 
 Go ahead — start exploring!"""
 
-        logger.info("Starting ReAct exploration for %s", target_url)
-        try:
-            await explorer.ainvoke(
-                {"messages": [("human", task)]},
-                {"recursion_limit": MAX_EXPLORATION_STEPS * 2},
+        if has_ui:
+            logger.info("Starting ReAct exploration for %s", target_url)
+            try:
+                await explorer.ainvoke(
+                    {"messages": [("human", task)]},
+                    {"recursion_limit": MAX_EXPLORATION_STEPS * 2},
+                )
+            except Exception as e:
+                logger.info("Exploration ended: %s", e)
+        else:
+            logger.info(
+                "Skipping ReAct exploration — no interactive UI on %s", target_url
             )
-        except Exception as e:
-            logger.info("Exploration ended: %s", e)
 
         final_network = await client.call_tool_with_retry(
             "browser_network_requests", {"static": False, "filter": ".*"},
@@ -180,10 +349,10 @@ Go ahead — start exploring!"""
         # ════════════════════════════════════════════
         # PHASE 3 — Merge + Deduplicate
         # ════════════════════════════════════════════
-        endpoints = _deduplicate(fuzzed_endpoints + nuclei_endpoints + browser_endpoints)
+        endpoints = _deduplicate(fuzzed_endpoints + nuclei_endpoints + openapi_endpoints + browser_endpoints)
 
-        logger.info("Discovered %d endpoint(s) total: %d ffuf + %d nuclei + %d browser + %d skipped",
-                     len(endpoints), len(fuzzed_endpoints), len(nuclei_endpoints), len(browser_endpoints), len(skipped_endpoints))
+        logger.info("Discovered %d endpoint(s) total: %d ffuf + %d nuclei + %d openapi + %d browser + %d skipped",
+                     len(endpoints), len(fuzzed_endpoints), len(nuclei_endpoints), len(openapi_endpoints), len(browser_endpoints), len(skipped_endpoints))
 
     finally:
         if not external_client:

@@ -18,11 +18,20 @@ DEDUCTION_PROMPT = """You are a workflow sequencing analyst. Below is a list of 
 ENDPOINTS:
 {endpoints_str}
 
-Analyze these endpoints and infer the top 3 most likely workflow sequences a user would follow. Consider:
-- Authentication flows (login, register, verify)
-- Resource creation flows (create, read, update, delete)
-- State dependencies (what must happen before what)
-- Business logic flows
+Your job is to construct the top 10 workflow sequences to FIND POSSIBLE API SECURITY VULNERABILITIES in this application. Each sequence is a realistic call-chain an attacker would follow to probe a specific weakness. Consider these vulnerability classes:
+
+- Broken Object Level Authorization / IDOR: accessing user information without authentication, or accessing another user's information/resources by tampering with object IDs (e.g. fetching, updating, or deleting another user's profile/book).
+- Mass Assignment: registering or updating a resource while injecting extra fields (e.g. setting admin=true, or arbitrary roles/flags during registration or update).
+- Broken Authentication: registering, logging in with weak/default credentials, and probing protected endpoints; missing token enforcement (protected endpoints reachable without an auth token).
+- Broken Function Level Authorization: normal users invoking admin-only endpoints (e.g. delete user, view all users, debug endpoints).
+- Excessive Data Exposure: endpoints that return sensitive data (debug, all-users listings) reachable by low-privilege actors.
+- Missing Rate Limiting: repeated login/register attempts.
+- Resource manipulation and business logic flows: create/read/update/delete chains that expose authorization gaps.
+
+Constructing sequences:
+- Each sequence should be a concrete call-chain over the given endpoints that would TARGET one of these vulnerabilities (e.g. register an account -> call an endpoint that should require auth WITHOUT an auth token; login as user A -> access user B's resource by ID; register with extra fields to attempt privilege escalation).
+- Use the actual discovered endpoints and their base URL. Prefer realistic, directly executable steps.
+- Include state dependencies (what must happen before what, e.g. register before login before accessing a protected resource).
 
 Return ONLY valid JSON matching this exact schema. No markdown, no code fences, no explanation.
 
@@ -30,7 +39,7 @@ Return ONLY valid JSON matching this exact schema. No markdown, no code fences, 
   "sequences": [
     {{
       "name": "short descriptive name",
-      "reasoning": "why this sequence makes sense",
+      "reasoning": "which vulnerability this sequence targets and how",
       "steps": [
         {{"method": "POST", "url": "https://example.com/api/auth/register", "purpose": "Register new user"}},
         {{"method": "POST", "url": "https://example.com/api/auth/login", "purpose": "Login with credentials"}}
@@ -101,11 +110,11 @@ def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
         ]
         sequences.append(WorkflowSequence(name=seq.name, reasoning=seq.reasoning, steps=steps))
 
-    return sequences[:3]
+    return sequences[:10]
 
 
 def _sequences_display(sequences: list[WorkflowSequence]) -> str:
-    lines = ["\n========== TOP 3 WORKFLOW SEQUENCES =========="]
+    lines = ["\n========== TOP 10 WORKFLOW SEQUENCES =========="]
     for i, seq in enumerate(sequences, 1):
         lines.append(f"\n--- Sequence #{i}: {seq.name} ---")
         lines.append(f"  Reasoning: {seq.reasoning}")
@@ -148,17 +157,17 @@ async def _collect_steps_interactively(prompt_tool, base_url: str, instruction: 
 async def _get_user_choice(prompt_tool, sequences: list[WorkflowSequence], base_url: str) -> list[dict]:
     msg = _sequences_display(sequences)
     msg += """Choose an option:
-  1, 2, 3  —  Pick a sequence as-is
-  e        —  Edit sequence #1 (modify steps)
-  c        —  Enter a completely custom sequence
+  1-10  —  Pick a sequence as-is
+  e     —  Edit sequence #1 (modify steps)
+  c     —  Enter a completely custom sequence
 
 Your choice: """
 
     choice = (await prompt_tool.ainvoke({"prompt": msg})).strip().lower()
 
-    if choice in ("1", "2", "3"):
+    if choice.isdigit() and choice not in ("0",):
         idx = int(choice) - 1
-        if idx < len(sequences):
+        if 0 <= idx < len(sequences):
             return [s.model_dump() for s in sequences[idx].steps]
 
     if choice == "e":

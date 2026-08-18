@@ -12,15 +12,25 @@
 
 - [x] Improve contextualization for primary testing before moving to secondary agent part
 
-- [ ] Understand contextualization between primary and secondary agents
+- [x] add functionality to add openapi spec file for quick endpoint discovery
 
-- [ ] Add tools to secondary agent
+- [x] Understand contextualization between primary and secondary agents
+
+- [x] Add tools to secondary agent
+
+- [ ] Improve tool calling
+    - [x] Make tool calling baseline working
+    - [ ] Tool registry setup, only put those tools which are required at the step and as per context
 
 - [ ] Work on performance optimization
     - [ ] Pruning
-    - [ ] Anti-Stuck Nudges 
+    - [x] Anti-Stuck Nudges 
     - [ ] In-Band Guardrails
 
+
+Issues:
+
+[x] discovery node browser stuck if no UI
 
 
 Skipping for now:

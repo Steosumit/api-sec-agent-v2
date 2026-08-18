@@ -1,0 +1,6 @@
+createdb
+books/v1
+users/v1
+users/v1/_debug
+users/v1/login
+users/v1/register

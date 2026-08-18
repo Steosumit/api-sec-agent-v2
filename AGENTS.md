@@ -12,18 +12,12 @@
 
 - If the target is not running:
 
-  - For crAPI, deploy it with:
-
-    ```bash
-    cd crAPI/deploy/docker
-    docker compose up
-    ```
-
   - Ask the user for permission when needed.
 
   - If deployment fails immediately, supply the command to the user and ask them to execute it.
 
-# Iterative Improvment to SYSTEM PROMPTS
-After each testing verrify from the user and suggest update to the system prompt.
+Whenever "Test" OR "End to End Testing" command is issued:
 
-PRIMARY_TESTING_AGENT_SYSTEM_PROMPT:
+- Before starting any testing, do truncate the .jsonl files
+
+- After test complition, check the jsonl telemetry files and analyse the result in shortest way detailed, highlighting what *worked good*, what *worked bad*.

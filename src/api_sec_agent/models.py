@@ -32,7 +32,8 @@ PRIMARY_OWASP_CATEGORIES = Literal[
     "API9:2023 - Improper Inventory Management",
     "API10:2023 - Unsafe Consumption of APIs",
     "CATEGORY_NOT_SURE",
-    "CATEGORY_NONE_NOT_VULNERABLE"
+    "CATEGORY_NONE_NOT_VULNERABLE",
+    "",
 ]
 
 
@@ -71,6 +72,8 @@ class PrimaryFinding(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="Model confidence the finding is a true positive")
     url: str = Field(default="", description="The URL/endpoint the finding was observed on")
     method: str = Field(default="", description="HTTP method the finding was observed with")
+    request: "FullRequest | None" = Field(default=None, description="Full request snapshot that produced the finding")
+    response: "FullResponse | None" = Field(default=None, description="Full response snapshot that produced the finding")
     verification: "VerificationResult | None" = Field(default=None, description="Result of the dual-stage verification, once run")
 
 
@@ -89,7 +92,7 @@ class VerificationResult(BaseModel):
     verified: bool = Field(..., description="Whether the verifier confirmed the finding")
     confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="Verifier confidence")
     rationale: str = Field(default="", description="Verifier reasoning for the verdict")
-    method: Literal["llm", "probe", "both"] = "llm"
+    method: Literal["llm", "probe", "both", "tool_loop", "confirmed", "rejected", "inconclusive"] = "llm"
     probe_evidence: list[str] = Field(default_factory=list, description="Evidence collected from active re-probes")
 
 

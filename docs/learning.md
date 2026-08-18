@@ -101,3 +101,26 @@ Understanding the working of a MCP server is prime in prompt engineering the age
 ## Local model vs Open Source Large Models
 
 Local models struggled to generate proper tool calls but open source models within opencode where 100% efficient in the same task. So, we either need fine tuning or use large models
+
+## Multi Step Reasoning issue and migration
+
+Moving to langGraph and Browser-Use setup as crewai executor is not suitable for multi step reasoning tasks
+
+```
+
+| Approach                  | Complexity    | Migration Effort | Reliability | Debuggability |
+|---------------------------|--------------|------------------|-------------|---------------|
+| Hybrid (3 frameworks)     | 🔴 Very High | 🔴 High          | 🟡 Uncertain | 🔴 Very Hard |
+| Browser-Use Only          | 🟢 Low       | 🟢 Low           | 🟢 High      | 🟢 Easy      |
+| LangGraph + Browser-Use   | 🟡 Medium    | 🟡 Medium        | 🟢 High      | 🟢 Easy      |
+| CrewAI Fixed              | 🟢 Low       | 🟢 Low           | 🟡 Medium    | 🟡 Medium    |
+
+```
+
+## Started using yaml for prompt engineering template
+
+Yes, YAML is better for prompt engineering. Here's why:
+- Structured
+- Edit without code touching
+- Non devs can edit it easily
+- Can add new fields as it scales

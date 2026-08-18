@@ -198,6 +198,27 @@ def test_parse_step_eval_empty():
     assert not result.ok
 
 
+def test_parse_step_eval_non_string_state_changes_coerced():
+    raw = json.dumps({
+        "purpose_description": "populate db",
+        "state_changes": {
+            "database_populated": True,
+            "users": 3,
+            "flagged": None,
+        },
+        "security_observations": [
+            {"type": "information_disclosure", "severity": "low",
+             "description": "ok", "owasp_category": "", "evidence": "ok"},
+        ],
+    })
+    result = parse_step_eval(raw)
+    assert result.ok
+    sc = result.value.state_changes
+    assert sc["database_populated"] == "True"
+    assert sc["users"] == "3"
+    assert sc["flagged"] == "None"
+
+
 def test_parse_step_eval_garbage():
     result = parse_step_eval("totally not json at all")
     assert not result.ok

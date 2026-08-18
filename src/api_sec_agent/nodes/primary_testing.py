@@ -507,6 +507,8 @@ async def primary_testing_node(
 
             kept = _triage_findings(findings, step, seen)
             for f in kept:
+                f.request = req
+                f.response = resp
                 all_findings.append(f.model_dump())
                 await _emit(event_broadcaster, EventType.FINDING, {
                     "id": f.id, "type": f.type, "severity": f.severity,

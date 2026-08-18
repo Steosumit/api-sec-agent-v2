@@ -1,319 +1,88 @@
-"""Dual-stage verification engine.
+"""Dual-stage verification engine (verifier MVP).
 
-Candidate findings from primary testing are re-examined by an ISOLATED verifier
-(an independent, fresh-context LLM — no primary reasoning, no conversation
-history) plus ACTIVE HTTP re-probes. Only confirmed findings progress to the
-reporting stage.
+Candidate findings from primary testing are re-examined by the ReAct verifier
+agent (adversarial LLM + HTTP tools with auth_headers threading). Only findings
+with verdict "confirmed" progress to the reporting stage. Candidates run
+SEQUENTIALLY — each gets its own isolated verifier: contextualize → command →
+tool_call → observe → telemetry.
+
+Status mapping:
+  confirmed    → finding.status = "verified"
+  rejected     → finding.status = "false_positive"   (positive disproof only)
+  inconclusive → finding.status = "needs_review"      (never a silent discard)
 """
 
 import logging
-import re
-import uuid
 from typing import Any
 
 import httpx
 
-from langchain_core.messages import HumanMessage, SystemMessage
-
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
-from src.api_sec_agent.llm_output import parse_verification
-from src.api_sec_agent.models import (
-    PrimaryFinding, ProbeSpec, VerificationResult,
-)
-from src.api_sec_agent.telemetry import log_llm_interaction
+from src.api_sec_agent.models import PrimaryFinding, VerificationResult
 from src.api_sec_agent.ui.events import EventType
+from src.api_sec_agent.verifier.run import run_verifier
 
 logger = logging.getLogger(__name__)
 
-VERIFIER_SYSTEM_PROMPT = """You are an independent, skeptical security verifier.
-
-You are given a CANDIDATE finding produced by another analyst, along with ONLY
-the raw HTTP evidence for it. Your job is to decide, strictly from that
-evidence, whether the finding is a TRUE POSITIVE.
-
-RULES:
-- Do NOT trust the primary analyst. Their claim may be wrong.
-- A verdict of "confirmed" requires clear evidence IN THE RESPONSE (stack
-  trace, leaked internal path, cross-tenant data, reflected injection, etc.).
-- 401/403 without credentials is EXPECTED behavior, NOT a vulnerability.
-- If the evidence is ambiguous or insufficient, return "needs_more_evidence".
-- Be conservative: false negatives are better than false positives.
-
-Return ONLY valid JSON:
-{
-  "verdict": "confirmed | refuted | needs_more_evidence",
-  "confidence": 0.0-1.0,
-  "rationale": "short justification based only on the evidence",
-  "additional_probes": ["suggested HTTP re-probe to confirm, or empty"]
-}
-"""
-
-VERIFY_PROMPT = """CANDIDATE FINDING
------------------
-Type: {finding_type}
-Severity: {severity}
-OWASP: {owasp_category}
-Description: {description}
-Evidence: {evidence}
-
-CAPTURED REQUEST
-----------------
-{request_str}
-
-CAPTURED RESPONSE
------------------
-{response_str}
-
-Independently verify this finding against the captured evidence above.
-"""
+_METHOD_LABEL = "tool_loop"
 
 
-# --------------------------------------------------------------------------- #
-# Probe generation (active verification)
-# --------------------------------------------------------------------------- #
-
-def _strip_auth(headers: dict[str, str]) -> dict[str, str]:
-    return {k: v for k, v in headers.items() if k.lower() not in ("authorization", "cookie")}
-
-
-def _tamper_object_id(url: str) -> str:
-    """Replace the final numeric id segment with another (e.g. 1) to test BOLA."""
-    m = re.search(r"(\D)(\d+)(/?)$", url)
-    if m:
-        prefix, obj_id, suffix = m.group(1), m.group(2), m.group(3)
-        new_id = "1" if obj_id != "1" else "2"
-        return f"{prefix}{new_id}{suffix}"
-    return url
+def _confidence_for(verdict: str, turns: int) -> float:
+    if verdict == "confirmed":
+        # Higher-turn loops that actually probed are more trustworthy.
+        return round(min(0.9, 0.6 + 0.05 * turns), 2)
+    if verdict == "rejected":
+        return 0.7
+    return 0.2
 
 
-def build_probes(finding: PrimaryFinding) -> list[ProbeSpec]:
-    """Create re-probes tailored to the finding type."""
-    probes: list[ProbeSpec] = []
-    url = finding.url
-    if not url:
-        return probes
-
-    finding_type = finding.type
-
-    # 1. Unauthenticated access probe (BOLA/BFLA/broken_authentication).
-    if finding_type in (
-        "broken_object_level_authorization",
-        "broken_function_level_authorization",
-        "broken_authentication",
-        "excessive_data_exposure",
-        "improper_assets_management",
-    ):
-        probes.append(ProbeSpec(
-            method=finding.method or "GET",
-            url=url,
-            headers=_strip_auth(_extract_headers(finding)),
-            expect_status=200,
-            description="Access the same resource WITHOUT credentials to check authorization",
-        ))
-
-    # 2. Object-id tampering probe (BOLA).
-    if finding_type in ("broken_object_level_authorization", "excessive_data_exposure"):
-        tampered = _tamper_object_id(url)
-        if tampered != url:
-            probes.append(ProbeSpec(
-                method=finding.method or "GET",
-                url=tampered,
-                headers=_extract_headers(finding),
-                expect_status=200,
-                description="Access a DIFFERENT object id to check object-level authorization",
-            ))
-
-    # 3. Injection probe.
-    if finding_type == "injection":
-        probes.append(ProbeSpec(
-            method=finding.method or "GET",
-            url=url,
-            headers=_extract_headers(finding),
-            body="{\"input\":\"' OR '1'='1\"}",
-            expect_match=r"SQL|syntax|error|trace",
-            description="Send an SQL-injection payload and check for error reflection",
-        ))
-
-    # 4. Information disclosure / misconfiguration probes.
-    if finding_type in ("information_disclosure", "security_misconfiguration"):
-        probes.append(ProbeSpec(
-            method=finding.method or "GET",
-            url=url,
-            headers=_strip_auth(_extract_headers(finding)),
-            description="Re-request the endpoint and inspect headers/body for leaks",
-        ))
-
-    return probes
-
-
-def _extract_headers(finding: PrimaryFinding) -> dict[str, str]:
-    """Best-effort reconstruction of request headers from evidence text."""
-    headers: dict[str, str] = {}
-    for line in (finding.evidence or "").splitlines():
-        line = line.strip()
-        if ":" in line and not line.startswith(("HTTP", "Status", "Body")):
-            k, _, v = line.partition(":")
-            k = k.strip()
-            v = v.strip()
-            if k and not k.startswith("{"):
-                headers[k] = v
-    headers.setdefault("User-Agent", "api-sec-agent/0.1.0")
-    return headers
-
-
-# --------------------------------------------------------------------------- #
-# Probe execution
-# --------------------------------------------------------------------------- #
-
-async def _run_probe(client: httpx.AsyncClient, probe: ProbeSpec) -> dict:
-    method = probe.method.lower()
-    headers = dict(probe.headers)
-    headers.setdefault("Accept", "application/json, */*")
-    try:
-        if method == "get":
-            r = await client.get(probe.url, headers=headers, timeout=15)
-        elif method == "post":
-            r = await client.post(probe.url, headers=headers, content=probe.body or "{}", timeout=15)
-        elif method == "put":
-            r = await client.put(probe.url, headers=headers, content=probe.body or "{}", timeout=15)
-        elif method == "delete":
-            r = await client.delete(probe.url, headers=headers, timeout=15)
-        else:
-            r = await client.request(method, probe.url, headers=headers, content=probe.body, timeout=15)
-        return {"status_code": r.status_code, "body": r.text[:2000], "headers": dict(r.headers)}
-    except httpx.RequestError as e:
-        return {"status_code": 0, "body": f"probe failed: {e}", "headers": {}}
-
-
-def _probe_matches(probe: ProbeSpec, result: dict) -> bool:
-    if probe.expect_status is not None and result.get("status_code") == probe.expect_status:
-        return True
-    if probe.expect_match:
-        return re.search(probe.expect_match, result.get("body", ""), re.IGNORECASE) is not None
-    return False
-
-
-def _probe_satisfied(probe: ProbeSpec, result: dict) -> bool:
-    """A probe 'confirms' if it matched its expectation, or if it returned a
-    non-error response (>=200 <400) when we simply wanted to inspect it."""
-    if probe.expect_status is not None or probe.expect_match:
-        return _probe_matches(probe, result)
-    status = result.get("status_code", 0)
-    return 200 <= status < 400
-
-
-# --------------------------------------------------------------------------- #
-# Verifier
-# --------------------------------------------------------------------------- #
-
-def _format_request(finding: PrimaryFinding) -> str:
-    method = finding.method or "GET"
-    return f"{method} {finding.url}"
-
-
-def _format_response(finding: PrimaryFinding) -> str:
-    return finding.evidence or "(no evidence captured)"
+def _verification_for(verdict: str, rationale: str, evidence: str, turns: int) -> VerificationResult:
+    return VerificationResult(
+        verified=verdict == "confirmed",
+        confidence=_confidence_for(verdict, turns),
+        rationale=rationale,
+        method="tool_loop",
+        probe_evidence=[evidence] if evidence else [],
+    )
 
 
 async def _verify_one(
     llm: Any,
     client: httpx.AsyncClient,
     finding: PrimaryFinding,
+    state: AgentState,
     broadcaster: Any | None,
-) -> VerificationResult:
+) -> tuple[VerificationResult, str]:
+    """Return (verification, verdict) where verdict ∈ {confirmed, rejected, inconclusive}."""
     await _emit(broadcaster, EventType.VERIFICATION_STARTED, {
         "id": finding.id, "type": finding.type, "url": finding.url,
     })
 
-    human_prompt = VERIFY_PROMPT.format(
-        finding_type=finding.type,
-        severity=finding.severity,
-        owasp_category=finding.owasp_category,
-        description=finding.description,
-        evidence=finding.evidence,
-        request_str=_format_request(finding),
-        response_str=_format_response(finding),
+    result = await run_verifier(
+        candidate=finding,
+        target_url=state.get("target_url", ""),
+        auth_headers=state.get("auth_headers", {}),
+        client=client,
+        llm=llm,
+        max_turns=8,
+        context_history=state.get("context_history", []),
+        known_endpoints=[
+            f"{e.method.upper()} {e.url}" for e in state.get("discovered_endpoints", [])
+        ],
     )
 
-    llm_verdict = None
-    llm_confidence = 0.0
-    llm_rationale = ""
-
-    try:
-        response = await llm.ainvoke([
-            SystemMessage(content=VERIFIER_SYSTEM_PROMPT),
-            HumanMessage(content=human_prompt),
-        ])
-        result = parse_verification(response.content)
-        log_llm_interaction(
-            source="verification.llm", system_prompt=VERIFIER_SYSTEM_PROMPT,
-            human_prompt=human_prompt, raw_response=response.content,
-            parsed_ok=result.ok,
-            error="; ".join(result.warnings) if not result.ok else None,
-            canonical_output=result.value.model_dump_json() if result.ok else "",
-        )
-        if result.ok:
-            llm_verdict = result.value.verdict
-            llm_confidence = result.value.confidence
-            llm_rationale = result.value.rationale
-    except Exception as e:
-        logger.warning("Verifier LLM call failed for %s: %s", finding.id, e)
-
-    # Active re-probes.
-    probes = build_probes(finding)
-    probe_evidence: list[str] = []
-    probe_confirmed = 0
-
-    for probe in probes:
-        result = await _run_probe(client, probe)
-        matched = _probe_satisfied(probe, result)
-        if matched:
-            probe_confirmed += 1
-        probe_evidence.append(
-            f"[{'OK' if matched else 'NO'}] {probe.method} {probe.url} "
-            f"-> {result['status_code']} (expect: {probe.description})"
-        )
-
-    # Merge verdict.
-    if llm_verdict == "refuted" and probe_confirmed == 0:
-        verified = False
-        method = "llm"
-        confidence = 0.1 + 0.6 * llm_confidence
-    elif llm_verdict == "confirmed":
-        verified = True
-        method = "both" if probe_confirmed else "llm"
-        confidence = max(llm_confidence, 0.4 + 0.5 * (probe_confirmed > 0))
-    elif probe_confirmed >= 1:
-        verified = True
-        method = "probe"
-        confidence = 0.6 + 0.3 * min(probe_confirmed, 1)
-    elif llm_verdict == "needs_more_evidence" or llm_verdict is None:
-        verified = False
-        method = "llm"
-        confidence = 0.2
-    else:
-        verified = False
-        method = "llm"
-        confidence = 0.3
-
-    verification = VerificationResult(
-        verified=verified,
-        confidence=round(min(confidence, 1.0), 2),
-        rationale=llm_rationale or "No verifier rationale returned",
-        method=method,
-        probe_evidence=probe_evidence,
-    )
+    verification = _verification_for(result.verdict, result.rationale, result.evidence, result.turn_count)
 
     await _emit(broadcaster, (
-        EventType.FINDING_VERIFIED if verified else EventType.FINDING_REFUTED
+        EventType.FINDING_VERIFIED if verification.verified else EventType.FINDING_REFUTED
     ), {
         "id": finding.id, "type": finding.type, "url": finding.url,
-        "verified": verified, "confidence": verification.confidence,
+        "verified": verification.verified, "confidence": verification.confidence,
         "rationale": verification.rationale,
     })
 
-    return verification
+    return verification, result.verdict
 
 
 async def _emit(broadcaster: Any, event_type: EventType, data: dict) -> None:
@@ -323,10 +92,6 @@ async def _emit(broadcaster: Any, event_type: EventType, data: dict) -> None:
         except Exception:
             logger.debug("Failed to emit event %s", event_type.value)
 
-
-# --------------------------------------------------------------------------- #
-# Node
-# --------------------------------------------------------------------------- #
 
 async def secondary_testing_node(
     state: AgentState,
@@ -354,17 +119,17 @@ async def secondary_testing_node(
             else:
                 finding = candidate
 
-            verification = await _verify_one(llm, client, finding, event_broadcaster)
+            verification, verdict = await _verify_one(llm, client, finding, state, event_broadcaster)
 
-            if verification.verified:
+            if verdict == "confirmed":
                 finding.status = "verified"
                 finding.confidence = verification.confidence
                 finding.verification = verification
                 verified_findings.append(finding.model_dump())
-            elif finding.type == "FINDING_NOT_SURE":
-                finding.status = "needs_review"
-            else:
+            elif verdict == "rejected":
                 finding.status = "false_positive"
+            else:
+                finding.status = "needs_review"
 
             finding.verification = verification
             updated_findings.append(finding.model_dump())
@@ -373,7 +138,7 @@ async def secondary_testing_node(
             await client.aclose()
 
     logger.info(
-        "Verification complete: %d candidates, %d confirmed, %d refuted",
+        "Verification complete: %d candidates, %d confirmed, %d refuted/inconclusive",
         len(candidates), len(verified_findings), len(candidates) - len(verified_findings),
     )
 
