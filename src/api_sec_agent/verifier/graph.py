@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.api_sec_agent.telemetry import log_llm_interaction
 from src.api_sec_agent.verifier.prompt import build_verifier_messages
+from src.api_sec_agent.verifier.skills import index_match
 from src.api_sec_agent.verifier.state import VerifierState
 
 logger = logging.getLogger(__name__)
@@ -60,12 +61,19 @@ def _model_node(state: VerifierState, llm: Any, config: Any = None) -> dict[str,
     messages = list(state.get("messages") or [])
     built = False
     if not any(isinstance(m, HumanMessage) for m in messages):
+        skill = state.get("skill")
+        if skill is None:
+            try:
+                skill = index_match(state["candidate"])
+            except Exception:  # noqa: BLE001 — loader must never crash the verifier
+                skill = None
         system, user = build_verifier_messages(
             candidate=state["candidate"],
             target_url=state.get("target_url", ""),
             auth_headers=state.get("auth_headers", {}),
             context_history=state.get("context_history"),
             known_endpoints=state.get("known_endpoints"),
+            skill=skill,
         )
         messages = [SystemMessage(content=system), HumanMessage(content=user)]
         built = True

@@ -12,6 +12,7 @@ from src.api_sec_agent.models import PrimaryFinding
 from src.api_sec_agent.telemetry import log_llm_interaction, log_loop_record
 from src.api_sec_agent.telemetry.callback import VerificationLoopCallback
 from src.api_sec_agent.verifier.graph import build_verifier
+from src.api_sec_agent.verifier.skills import index_match
 from src.api_sec_agent.verifier.state import initial_verifier_state
 from src.api_sec_agent.verifier.tools import default_tool_set
 
@@ -191,6 +192,11 @@ async def run_verifier(
             max_turns=max_turns,
             deadline=deadline or _default_deadline_timestamp(420.0),
         )
+        try:
+            state["skill"] = index_match(candidate)
+        except Exception as e:  # noqa: BLE001 — loader must never crash the verifier
+            logger.warning("Skill match failed for %s: %s", candidate.id, e)
+            state["skill"] = None
         result = await graph.ainvoke(state, {"callbacks": [callback]})
 
         verdict = result.get("verdict")

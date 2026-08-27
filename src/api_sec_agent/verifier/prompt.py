@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from src.api_sec_agent.models import PrimaryFinding
+from src.api_sec_agent.verifier.skills import Skill, render_skill_block
 
 
 def _coerce_context_item(item: Any) -> str:
@@ -142,6 +143,7 @@ def build_verifier_messages(
     auth_headers: dict[str, str],
     context_history: list[str] | None = None,
     known_endpoints: list[str] | None = None,
+    skill: Skill | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) message pair for the verifier LLM."""
     auth_state = "authenticated" if auth_headers else "NOT authenticated"
@@ -161,6 +163,10 @@ def build_verifier_messages(
             + "\n".join(f"  - {_coerce_context_item(e)[:300]}" for e in known_endpoints[-25:])
         )
 
+    skill_block = ""
+    if skill is not None:
+        skill_block = "\n" + render_skill_block(skill)
+
     pill = (
         f"CANDIDATE FINDING\n"
         f"-----------------\n"
@@ -176,6 +182,7 @@ def build_verifier_messages(
         f"----------------\n{_render_request(candidate)}\n\n"
         f"CAPTURED RESPONSE\n"
         f"-----------------\n{_render_response(candidate)}\n"
+        f"{skill_block}"
     )
     task = (
         "Independently verify this candidate finding. Re-test it using your "

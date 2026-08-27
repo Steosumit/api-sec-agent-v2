@@ -26,6 +26,7 @@ class VerifierState(TypedDict):
     context_history: list[str]
     known_endpoints: list[str]
     deadline: float | None
+    skill: Any | None  # matched Skill from verifier.skills, or None
 
 
 def initial_verifier_state(
@@ -36,6 +37,7 @@ def initial_verifier_state(
     known_endpoints: list[str] | None = None,
     max_turns: int = DEFAULT_MAX_TURNS,
     deadline: float | None = None,
+    skill: Any | None = None,
 ) -> VerifierState:
     return {
         "candidate": candidate,
@@ -53,4 +55,5 @@ def initial_verifier_state(
         "context_history": [_coerce_context_item(s) for s in (context_history or [])],
         "known_endpoints": [str(e) for e in (known_endpoints or [])],
         "deadline": deadline,
+        "skill": skill,
     }
