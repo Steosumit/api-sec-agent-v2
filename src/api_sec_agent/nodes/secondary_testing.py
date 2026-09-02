@@ -17,9 +17,9 @@ from typing import Any
 
 import httpx
 
-from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import PrimaryFinding, VerificationResult
+from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.ui.events import EventType
 from src.api_sec_agent.verifier.run import run_verifier
 
@@ -40,6 +40,7 @@ def _confidence_for(verdict: str, turns: int) -> float:
 def _verification_for(verdict: str, rationale: str, evidence: str, turns: int) -> VerificationResult:
     return VerificationResult(
         verified=verdict == "confirmed",
+        verdict=verdict,
         confidence=_confidence_for(verdict, turns),
         rationale=rationale,
         method="tool_loop",
@@ -142,8 +143,24 @@ async def secondary_testing_node(
         len(candidates), len(verified_findings), len(candidates) - len(verified_findings),
     )
 
+    await _emit_for_external_consumers(state)
+
     return {
         "primary_findings": updated_findings,
         "verified_findings": verified_findings,
         "status": "report",
     }
+
+
+async def _emit_for_external_consumers(state: AgentState) -> None:
+    """Fire-and-forget batch emission for downstream consumers (Final CRS).
+
+    Wraps the synchronous `emit_batch` so it can be awaited without changing
+    the node's return type. Errors are logged, never raised.
+    """
+    try:
+        from src.api_sec_agent.verifier.batch_emit import emit_batch
+
+        emit_batch(state)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Verifier batch emission failed: %s", exc)

@@ -1,6 +1,8 @@
-import asyncio
 import argparse
+import asyncio
 import logging
+import os
+
 from src.api_sec_agent.graph import create_graph
 from src.api_sec_agent.state import AgentState
 
@@ -10,6 +12,17 @@ async def run_pipeline(target_url: str, credentials: dict[str, str]):
     print(f"Starting API Security Agent on: {target_url}")
 
     graph = create_graph()
+
+    mode = os.environ.get("MODE", "cli").strip().lower()
+    if mode != "ui":
+        try:
+            from src.api_sec_agent.ui import start_http_server_in_thread
+
+            start_http_server_in_thread()
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "Could not start background HTTP server (continuing without it): %s", exc
+            )
 
     initial_state: AgentState = {
         "target_url": target_url,
@@ -33,7 +46,7 @@ async def run_pipeline(target_url: str, credentials: dict[str, str]):
     verified = result.get("verified_findings", [])
     report = result.get("report", "")
 
-    print(f"\n--- Pipeline Complete ---")
+    print("\n--- Pipeline Complete ---")
     print(f"Discovered {len(eps)} endpoints")
     for ep in eps:
         print(f"  {ep.method} {ep.url} - {ep.purpose}")

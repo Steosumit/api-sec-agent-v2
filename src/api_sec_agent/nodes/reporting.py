@@ -79,7 +79,7 @@ def _finding_md(c: ConfirmedVulnerability, index: int) -> str:
         f"- **Method:** `{f.method}`\n"
         f"- **OWASP:** {f.owasp_category or 'n/a'}\n"
         f"- **CVSS (approx):** {c.cvss:.1f}\n"
-        f"- **Confidence:** {c.verification.confidence:.0%} ({c.verification.method})\n\n"
+        f"- **Confidence:** {c.verification.confidence:.0%} ({c.verification.verdict}, {c.verification.method})\n\n"
         f"**Description:** {f.description}\n\n"
         f"**Evidence:**\n\n```\n{f.evidence}\n```\n\n"
         f"**Proof of Concept (probes):**\n\n"
@@ -120,7 +120,7 @@ def _finding_html(c: ConfirmedVulnerability, index: int) -> str:
     <tr><td>Method</td><td><code>{_esc(f.method)}</code></td></tr>
     <tr><td>OWASP</td><td>{_esc(f.owasp_category or 'n/a')}</td></tr>
     <tr><td>CVSS (approx)</td><td>{c.cvss:.1f}</td></tr>
-    <tr><td>Confidence</td><td>{c.verification.confidence:.0%} ({c.verification.method})</td></tr>
+    <tr><td>Confidence</td><td>{c.verification.confidence:.0%} ({c.verification.verdict}, {c.verification.method})</td></tr>
   </table>
   <p><strong>Description:</strong> {_esc(f.description)}</p>
   <p><strong>Evidence:</strong></p>

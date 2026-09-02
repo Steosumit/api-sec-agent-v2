@@ -210,6 +210,9 @@ NETWORK REQUESTS:
 Populate the "endpoints" array with discovered API endpoints.
 If a request has an API-like URL pattern (contains /api/, /v1/, /graphql, or similar), include it.
 Exclude static resources (images, CSS, fonts, js bundles).
+Exclude ANY request that returned an HTTP error status (404, 4xx, 5xx), was marked
+NOT FOUND, or failed (DNS/timeout/ERR_*). Only requests that succeeded (2xx/3xx) are
+real endpoints.
 
 Return ONLY valid JSON matching this EXACT schema — no markdown, no code fences, no extra text:
 {{
@@ -254,6 +257,7 @@ async def discovery_node(
         else:
             logger.info("WORDLIST_PATH not set — skipping ffuf fuzzing")
 
+        # We will be adding more phase as we grow the deterministic discovery with integration with the LLM
         # ════════════════════════════════════════════
         # PHASE 1.5 — nuclei template scanning (optional)
         # ════════════════════════════════════════════
@@ -529,6 +533,31 @@ def _deduplicate(endpoints: list[EndpointInfo]) -> list[EndpointInfo]:
     return result
 
 
+def _failed_request_urls(all_requests: str) -> set[str]:
+    """Collect (method, url) pairs from the captured network log that FAILED.
+
+    The Playwright network log lines look like:
+        "2. [GET] http://localhost:5000/v1/users => [404] NOT FOUND"
+        "26. [GET] http://openapi.json/ => [FAILED] net::ERR_NAME_NOT_RESOLVED"
+
+    The browser explorer probes many speculative paths that do not exist, so any
+    URL recorded with a 4xx/5xx status or a failure marker is NOT a real endpoint.
+    """
+    failed: set[str] = set()
+    if not all_requests:
+        return failed
+    for line in all_requests.splitlines():
+        m = re.search(r"\[\s*(\w+)\s*\]\s*(https?://\S+)\s*=>\s*\[(\d{3}|FAILED|ERROR)", line)
+        if not m:
+            continue
+        method = m.group(1).upper()
+        url = m.group(2).rstrip("],").rstrip()
+        status = m.group(3)
+        if status == "FAILED" or status == "ERROR" or int(status) >= 400:
+            failed.add((method, url))
+    return failed
+
+
 async def compile_endpoints(
     llm: Any,
     all_requests: str,
@@ -537,8 +566,11 @@ async def compile_endpoints(
     """Extract browser-discovered endpoints from captured network requests.
 
     Returns (endpoints, raw_response, parsed_ok). On validation failure it
-    retries once with a corrective prompt before giving up.
+    retries once with a corrective prompt before giving up. Endpoints that the
+    LLM reports for URLs that returned an HTTP error in the captured log are
+    filtered out deterministically.
     """
+    failed = _failed_request_urls(all_requests)
     compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
 
     async def _attempt(human_prompt: str) -> tuple[list[EndpointInfo], str, bool]:
@@ -553,10 +585,18 @@ async def compile_endpoints(
             return [], raw_content, False
 
         endpoints = result.value.endpoints
+        kept: list[EndpointInfo] = []
         for ep in endpoints:
             if not ep.purpose:
                 ep.purpose = f"Browser: {ep.method} {ep.url}"
-        return endpoints, raw_content, True
+            if (ep.method.upper(), ep.url.rstrip("/")) in failed:
+                logger.warning(
+                    "Dropping hallucinated endpoint %s %s (captured as failed request)",
+                    ep.method, ep.url,
+                )
+                continue
+            kept.append(ep)
+        return kept, raw_content, True
 
     endpoints, raw_response, ok = await _attempt(compile_human)
     if ok:

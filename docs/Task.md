@@ -20,12 +20,23 @@
 
 - [ ] Improve tool calling
     - [x] Make tool calling baseline working
+    - [ ] Create mechanism to load skill files
+        - [x] phase wise pre LLM skill import
+            - [x] update skill md files acc. to verifer/tools.py
+            - [x] Work on issues
+            - [x] debug verifier agent failing when importing skill md instructions
+        - [ ] ReAct observation event trigger
     - [ ] Tool registry setup, only put those tools which are required at the step and as per context
 
 - [ ] Work on performance optimization
     - [ ] Pruning
-    - [x] Anti-Stuck Nudges 
+    - [x] Anti-Stuck Nudges
+        - Time-out
+        - 
     - [ ] In-Band Guardrails
+
+- Integrate with CRS repo
+
 
 
 Issues:

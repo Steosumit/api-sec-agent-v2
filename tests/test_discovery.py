@@ -2,6 +2,7 @@
 
 from src.api_sec_agent.models import EndpointInfo
 from src.api_sec_agent.nodes.discovery import (
+    _failed_request_urls,
     _has_interactive_elements,
     _parse_openapi_endpoints,
     _parse_spec_text,
@@ -147,3 +148,75 @@ def test_parse_spec_text_invalid_and_non_dict():
     assert _parse_spec_text("") == {}
     assert _parse_spec_text("not a spec or yaml {") == {}
     assert _parse_spec_text("[1,2,3]") == {}
+
+
+# --- failed-request filter (hallucinated endpoint rejection) --------------- #
+
+NETWORK_LOG_404 = """--- Initial ---
+### Result
+
+Note: 1 static request not shown, run with "static" option to see it.
+--- Final ---
+### Result
+2. [GET] http://localhost:5000/v1/users => [404] NOT FOUND
+3. [GET] http://localhost:5000/v2/users => [404] NOT FOUND
+14. [GET] http://localhost:5000/v1/admin => [404] NOT FOUND
+15. [GET] http://localhost:5000/v1/secret => [404] NOT FOUND
+26. [GET] http://openapi.json/ => [FAILED] net::ERR_NAME_NOT_RESOLVED
+29. [GET] http://localhost:5000/users/v1/login => [200] OK
+"""
+
+
+def test_failed_request_urls_extracts_4xx_and_failed():
+    failed = _failed_request_urls(NETWORK_LOG_404)
+    assert ("GET", "http://localhost:5000/v1/users") in failed
+    assert ("GET", "http://localhost:5000/v2/users") in failed
+    assert ("GET", "http://localhost:5000/v1/admin") in failed
+    assert ("GET", "http://localhost:5000/v1/secret") in failed
+    # DNS failure captured too
+    assert ("GET", "http://openapi.json/") in failed
+    # A 2xx request is NOT considered failed
+    assert ("GET", "http://localhost:5000/users/v1/login") not in failed
+
+
+def test_failed_request_urls_empty():
+    assert _failed_request_urls("") == set()
+
+
+class _FakeLLM:
+    def __init__(self, endpoints):
+        self._eps = endpoints
+
+    async def ainvoke(self, messages, **kwargs):
+        import json as _json
+        payload = _json.dumps({"endpoints": [
+            {"url": ep["url"], "method": ep["method"], "purpose": ep.get("purpose", "")}
+            for ep in self._eps
+        ]})
+        return _FakeAIMessage(payload)
+
+
+class _FakeAIMessage:
+    def __init__(self, content):
+        self.content = content
+
+
+def test_compile_endpoints_filters_hallucinated_404s():
+    from src.api_sec_agent.nodes.discovery import compile_endpoints
+    import asyncio
+
+    llm = _FakeLLM([
+        {"url": "http://localhost:5000/v1/admin", "method": "GET", "purpose": "Admin (v1)"},
+        {"url": "http://localhost:5000/v1/secret", "method": "GET"},
+        {"url": "http://localhost:5000/users/v1/login", "method": "POST", "purpose": "Login"},
+        {"url": "http://localhost:5000/v1/users", "method": "GET"},
+    ])
+    endpoints, _, ok = asyncio.run(compile_endpoints(llm, NETWORK_LOG_404, "http://localhost:5000"))
+    assert ok is True
+    urls = [e.url for e in endpoints]
+    # 404/failed endpoints dropped
+    assert "http://localhost:5000/v1/admin" not in urls
+    assert "http://localhost:5000/v1/secret" not in urls
+    assert "http://localhost:5000/v1/users" not in urls
+    # non-failed endpoint preserved
+    assert "http://localhost:5000/users/v1/login" in urls

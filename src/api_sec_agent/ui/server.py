@@ -2,43 +2,57 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from decouple import config
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from fastapi.staticfiles import StaticFiles
+from langgraph.prebuilt import create_react_agent
 
-from src.api_sec_agent.ui.events import EventBroadcaster, EventType, WebSocketBroadcaster
-from src.api_sec_agent.ui.prompt_channel import create_ws_prompt_tool
-from src.api_sec_agent.graph import create_graph
-from src.api_sec_agent.state import AgentState
-from src.api_sec_agent.nodes.fuzzing import discover_endpoints, nuclei_available, run_nuclei
+from src.api_sec_agent.llm import load_llm
+from src.api_sec_agent.models import EndpointInfo
 from src.api_sec_agent.nodes.discovery import (
+    EXPLORATION_SYSTEM_PROMPT,
+    MAX_EXPLORATION_STEPS,
     _deduplicate,
     _handle_login,
     _make_discovery_result,
     compile_endpoints,
-    EXPLORATION_SYSTEM_PROMPT,
-    MAX_EXPLORATION_STEPS,
-    POST_LOGIN_WAIT,
 )
+from src.api_sec_agent.nodes.fuzzing import (
+    discover_endpoints,
+    nuclei_available,
+    run_nuclei,
+)
+from src.api_sec_agent.nodes.primary_testing import primary_testing_node
+from src.api_sec_agent.nodes.reporting import reporting_node
+from src.api_sec_agent.nodes.secondary_testing import secondary_testing_node
 from src.api_sec_agent.nodes.sequencing import (
     _deduce_sequences,
     _get_user_choice,
     _sequences_display,
 )
-from src.api_sec_agent.nodes.primary_testing import primary_testing_node
-from src.api_sec_agent.nodes.secondary_testing import secondary_testing_node
-from src.api_sec_agent.nodes.reporting import reporting_node
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
-from src.api_sec_agent.llm import load_llm
-from src.api_sec_agent.prompt_tool import create_prompt_user_tool
-from src.api_sec_agent.models import EndpointInfo
-
-from decouple import config
-from langchain_core.messages import HumanMessage, SystemMessage
-from langgraph.prebuilt import create_react_agent
+from src.api_sec_agent.state import AgentState
+from src.api_sec_agent.ui.events import (
+    EventBroadcaster,
+    EventType,
+    WebSocketBroadcaster,
+)
+from src.api_sec_agent.ui.prompt_channel import create_ws_prompt_tool
+from src.api_sec_agent.verifier.batch_emit import get_batch_store
+from src.api_sec_agent.verifier.models import AgentVerdictBatch
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +66,62 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 async def index():
     from fastapi.responses import FileResponse
     return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+# ---------------------------------------------------------------------------
+# External integration routes — let the Final CRS adapter pull / push
+# completed verifier batches. Auth is a shared bearer token from env
+# (`API_SEC_AGENT_API_TOKEN`). When the env var is unset we allow requests
+# (dev mode) — same posture as the existing bearer dep on the Final CRS API.
+# ---------------------------------------------------------------------------
+
+
+def _verifier_bearer_token() -> str:
+    return os.environ.get("API_SEC_AGENT_API_TOKEN", "").strip()
+
+
+def require_verifier_bearer(authorization: str | None = Header(default=None)) -> None:
+    expected_token = _verifier_bearer_token()
+    if not expected_token:
+        return
+    if not authorization or authorization != f"Bearer {expected_token}":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="authentication required",
+        )
+
+
+@app.get("/api/verifier/last_batch", dependencies=[Depends(require_verifier_bearer)])
+async def last_batch(since: float | None = None) -> dict[str, Any]:
+    """Return the most recent verifier batch(es).
+
+    Query: `since` — epoch seconds. When set, returns all batches emitted at
+    or after this timestamp; when absent, returns just the single most recent
+    batch. Always returns `{"batches": [...]}`; `batches` is empty when the
+    store has no data.
+    """
+    batches = [b.model_dump(mode="json") for b in get_batch_store().latest(since=since)]
+    return {"batches": batches}
+
+
+@app.post("/api/verifier/batch", dependencies=[Depends(require_verifier_bearer)])
+async def post_batch(batch: AgentVerdictBatch) -> dict[str, Any]:
+    """Let the adapter push a batch discovered out-of-band (CLI mode).
+
+    Idempotent on `scan_id` — re-posts are accepted but the latest copy is kept.
+    """
+    get_batch_store().add(batch)
+    return {"status": "accepted", "scan_id": batch.scan_id, "findings": len(batch.findings)}
+
+
+@app.post("/api/verifier/notify", dependencies=[Depends(require_verifier_bearer)])
+async def notify(batch: AgentVerdictBatch) -> dict[str, Any]:
+    """Webhook target — adapter pushes the batch here on every poll cycle that
+    yields new data. Same semantics as `POST /api/verifier/batch`; kept as a
+    separate route so operators can wire webhooks to a unique path.
+    """
+    get_batch_store().add(batch)
+    return {"status": "received", "scan_id": batch.scan_id, "findings": len(batch.findings)}
 
 
 @app.websocket("/ws/pipeline")
@@ -87,7 +157,7 @@ async def _run_pipeline(
     target_url: str,
     credentials: dict[str, str],
 ) -> None:
-    start_time = datetime.now(timezone.utc)
+    start_time = datetime.now(UTC)
 
     await broadcaster.send(EventType.PIPELINE_STARTED, {
         "target_url": target_url,
@@ -143,7 +213,7 @@ async def _run_pipeline(
         logger.error("Pipeline error: %s", e, exc_info=True)
         await broadcaster.send(EventType.ERROR, {"message": str(e)})
 
-    elapsed = (datetime.now(timezone.utc) - start_time).total_seconds()
+    elapsed = (datetime.now(UTC) - start_time).total_seconds()
     await broadcaster.send(EventType.PIPELINE_COMPLETE, {
         "endpoints": len(state.get("discovered_endpoints", [])),
         "findings": len(state.get("primary_findings", [])),
@@ -311,9 +381,7 @@ Your choice: """
             workflow = [s.model_dump() for s in sequences[idx].steps]
         else:
             workflow = [s.model_dump() for s in sequences[0].steps]
-    elif choice == "e":
-        workflow = await _get_user_choice(prompt_tool, sequences, target_url)
-    elif choice == "c":
+    elif choice == "e" or choice == "c":
         workflow = await _get_user_choice(prompt_tool, sequences, target_url)
     else:
         workflow = [s.model_dump() for s in sequences[0].steps]

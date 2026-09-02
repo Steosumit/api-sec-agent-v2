@@ -90,9 +90,13 @@ class ProbeSpec(BaseModel):
 
 class VerificationResult(BaseModel):
     verified: bool = Field(..., description="Whether the verifier confirmed the finding")
+    verdict: Literal["confirmed", "rejected", "inconclusive"] = Field(
+        default="inconclusive",
+        description="Raw verifier verdict — the outcome, independent of the derived 'verified' flag",
+    )
     confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="Verifier confidence")
     rationale: str = Field(default="", description="Verifier reasoning for the verdict")
-    method: Literal["llm", "probe", "both", "tool_loop", "confirmed", "rejected", "inconclusive"] = "llm"
+    method: Literal["llm", "probe", "both", "tool_loop"] = "llm"
     probe_evidence: list[str] = Field(default_factory=list, description="Evidence collected from active re-probes")
 
 

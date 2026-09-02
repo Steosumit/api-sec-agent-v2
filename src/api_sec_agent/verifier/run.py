@@ -2,17 +2,17 @@
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import PrimaryFinding
+from src.api_sec_agent.skills import get_skill_index, match_for_finding
 from src.api_sec_agent.telemetry import log_llm_interaction, log_loop_record
 from src.api_sec_agent.telemetry.callback import VerificationLoopCallback
 from src.api_sec_agent.verifier.graph import build_verifier
-from src.api_sec_agent.verifier.skills import index_match
 from src.api_sec_agent.verifier.state import initial_verifier_state
 from src.api_sec_agent.verifier.tools import default_tool_set
 
@@ -31,12 +31,12 @@ class VerifierRunResult:
         self.evidence = evidence
         self.turn_count = turn_count
 
-    def __repr__(self) -> str:  # noqa: D105
+    def __repr__(self) -> str:
         return f"VerifierRunResult(verdict={self.verdict!r}, turns={self.turn_count})"
 
 
 def _default_deadline_timestamp(seconds: float) -> float:
-    return datetime.now(timezone.utc).timestamp() + seconds
+    return datetime.now(UTC).timestamp() + seconds
 
 
 def _render_conversation(messages: list[Any], limit: int = 8) -> str:
@@ -183,6 +183,20 @@ async def run_verifier(
         log_loop_record("contextualize", candidate.id,
                         observation=f"candidate type={candidate.type} status={candidate.status}")
 
+        # ── PRE-LLM SKILL GATE — runs exactly once per candidate ───────────
+        # The matcher inspects ONLY the candidate's static metadata (type,
+        # url, owasp_category, description) against YAML-declared triggers.
+        # Tool args and tool observations never enter this call.
+        try:
+            seed_skills = match_for_finding(candidate, get_skill_index().all())
+            logger.info(
+                "Verifier seed skills for %s: %s",
+                candidate.id, [s.id for s in seed_skills],
+            )
+        except Exception as e:  # noqa: BLE001 — loader must never crash the verifier
+            logger.warning("Skill match failed for %s: %s", candidate.id, e)
+            seed_skills = []
+
         state = initial_verifier_state(
             candidate,
             target_url,
@@ -191,12 +205,8 @@ async def run_verifier(
             known_endpoints=known_endpoints,
             max_turns=max_turns,
             deadline=deadline or _default_deadline_timestamp(420.0),
+            skills=seed_skills,
         )
-        try:
-            state["skill"] = index_match(candidate)
-        except Exception as e:  # noqa: BLE001 — loader must never crash the verifier
-            logger.warning("Skill match failed for %s: %s", candidate.id, e)
-            state["skill"] = None
         result = await graph.ainvoke(state, {"callbacks": [callback]})
 
         verdict = result.get("verdict")
@@ -235,7 +245,7 @@ async def run_verifier(
             evidence=str(result.get("evidence") or ""),
             turn_count=turn_count,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("Verifier run failed for finding %s: %s", candidate.id, e)
         return VerifierRunResult("inconclusive", "", "", 0)
     finally:

@@ -195,7 +195,7 @@ async def submit_verdict(
     """Finalize the verification. Call ONLY when you have an actual verdict:
     'confirmed' only after reproducing the vulnerability; 'rejected' only after
     POSITIVE disproof; otherwise 'inconclusive'. Never reject for lack of
-    reproduction."""  # noqa: D415
+    reproduction."""
     raise RuntimeError(
         "submit_verdict must be intercepted by the tools node, never executed as a function"
     )

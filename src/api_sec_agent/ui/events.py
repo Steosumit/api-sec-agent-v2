@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -83,7 +82,7 @@ class WebSocketBroadcaster(EventBroadcaster):
             payload = {
                 "type": event_type.value,
                 "data": data or {},
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
             try:
                 await self._ws.send_json(payload)
@@ -109,7 +108,7 @@ class WebSocketBroadcaster(EventBroadcaster):
 
         try:
             answer = await asyncio.wait_for(future, timeout=300)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             answer = ""
         finally:
             self._pending.pop(prompt_id, None)

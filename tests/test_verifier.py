@@ -89,6 +89,7 @@ def test_build_verifier_messages_returns_pair_with_message_context():
     system, user = build_verifier_messages(
         f, "http://localhost:3000", {},
         context_history=["plain str", HumanMessage(content="message obj")],
+        skills=[],
     )
     assert isinstance(system, str) and isinstance(user, str)
     assert "message obj" in user
@@ -96,7 +97,7 @@ def test_build_verifier_messages_returns_pair_with_message_context():
 
 def test_build_verifier_messages_returns_pair_without_context():
     f = _finding()
-    system, user = build_verifier_messages(f, "http://localhost:3000", {})
+    system, user = build_verifier_messages(f, "http://localhost:3000", {}, skills=[])
     assert isinstance(system, str) and isinstance(user, str)
     assert f.url in user
 
@@ -113,15 +114,18 @@ def test_confidence_for_confirmed_uses_turns():
 def test_verification_for_maps_verdict():
     v = _verification_for("confirmed", "evidence proves it", "probe hit", 4)
     assert v.verified is True
+    assert v.verdict == "confirmed"
     assert v.rationale == "evidence proves it"
     assert v.probe_evidence == ["probe hit"]
 
     v = _verification_for("rejected", "no vuln", "", 1)
     assert v.verified is False
+    assert v.verdict == "rejected"
     assert v.confidence == 0.7
 
     v = _verification_for("inconclusive", "unclear", "", 0)
     assert v.verified is False
+    assert v.verdict == "inconclusive"
     assert v.rationale == "unclear"
 
 

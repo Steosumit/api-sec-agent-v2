@@ -12,7 +12,7 @@ router2: turn_count >= max_turns (or past deadline) → END; else → verifier.
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import (
@@ -26,7 +26,6 @@ from langgraph.graph import END, START, StateGraph
 
 from src.api_sec_agent.telemetry import log_llm_interaction
 from src.api_sec_agent.verifier.prompt import build_verifier_messages
-from src.api_sec_agent.verifier.skills import index_match
 from src.api_sec_agent.verifier.state import VerifierState
 
 logger = logging.getLogger(__name__)
@@ -61,19 +60,18 @@ def _model_node(state: VerifierState, llm: Any, config: Any = None) -> dict[str,
     messages = list(state.get("messages") or [])
     built = False
     if not any(isinstance(m, HumanMessage) for m in messages):
-        skill = state.get("skill")
-        if skill is None:
-            try:
-                skill = index_match(state["candidate"])
-            except Exception:  # noqa: BLE001 — loader must never crash the verifier
-                skill = None
+        # FIRST TURN ONLY — read pre-resolved skills from state.
+        # The matcher is NOT called here (pre-LLM gate runs in run_verifier).
+        # Subsequent turns keep the seeded user message (and its skills block)
+        # via the add_messages reducer — no re-resolution.
+        skills = state.get("skills") or []
         system, user = build_verifier_messages(
             candidate=state["candidate"],
             target_url=state.get("target_url", ""),
             auth_headers=state.get("auth_headers", {}),
             context_history=state.get("context_history"),
             known_endpoints=state.get("known_endpoints"),
-            skill=skill,
+            skills=skills,
         )
         messages = [SystemMessage(content=system), HumanMessage(content=user)]
         built = True
@@ -82,7 +80,7 @@ def _model_node(state: VerifierState, llm: Any, config: Any = None) -> dict[str,
         response: BaseMessage = llm.invoke(messages, config=config)
     except TypeError:
         response: BaseMessage = llm.invoke(messages)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("Verifier model call failed")
         log_llm_interaction(
             source="verify.model",
@@ -127,7 +125,7 @@ def _router_after_model(state: VerifierState) -> str:
     if any(_parse_args(tc).get("verdict") for tc in tool_calls if tc.get("name") == _SUBMIT_TOOL):
         return "tools"
     deadline = state.get("deadline")
-    if deadline and datetime.now(timezone.utc).timestamp() > deadline:
+    if deadline and datetime.now(UTC).timestamp() > deadline:
         logger.info("Verifier deadline exceeded for %s", state["candidate"].id)
         return END
     # submit_verdict must still flow through the tools node so its verdict/
