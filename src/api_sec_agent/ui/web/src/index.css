@@ -1,0 +1,52 @@
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+@theme {
+  /* surfaces */
+  --color-ink: #0b0e13;
+  --color-surface: #12161f;
+  --color-panel: #0d1119;
+  --color-line: #232838;
+  --color-edge: #3a4152;
+
+  /* text */
+  --color-fg: #e6e9ef;
+  --color-soft: #c4c9d4;
+  --color-mute: #a9afbc;
+  --color-muted: #8890a0;
+  --color-dim: #6b7284;
+  --color-faint: #4a5064;
+  --color-dead: #5c6376;
+
+  /* status — the ONLY thing that changes across states (DESIGN.md) */
+  --color-accent: #e8a33d; /* running / active */
+  --color-hitl: #5b8def; /* human-in-the-loop */
+  --color-ok: #4fb286; /* done / verified */
+  --color-bad: #e15554; /* findings / errors only */
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-ink);
+}
+
+/* thin console scrollbars, flat */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}

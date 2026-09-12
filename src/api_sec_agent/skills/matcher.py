@@ -119,8 +119,17 @@ def match_for_finding(
             if _kw_matches_any(blob, keywords):
                 hit = True
 
+        # If we find a matching skill
         if hit:
             seen.add(skill.id)
             matched.append(skill)
 
+            # Log the match
+            logger.debug(
+                "Skill %s matched candidate %s: triggers=%s",
+                skill.id,
+                candidate.id,
+                triggers,
+            )
+            
     return matched

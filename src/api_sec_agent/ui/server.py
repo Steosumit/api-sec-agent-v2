@@ -51,21 +51,17 @@ from src.api_sec_agent.ui.events import (
     WebSocketBroadcaster,
 )
 from src.api_sec_agent.ui.prompt_channel import create_ws_prompt_tool
+from src.api_sec_agent.ui.telemetry_api import router as telemetry_router
 from src.api_sec_agent.verifier.batch_emit import get_batch_store
 from src.api_sec_agent.verifier.models import AgentVerdictBatch
 
 logger = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).parent / "static"
+# Vite build output — the dashboard frontend. Built from src/api_sec_agent/ui/web.
+DIST_DIR = Path(__file__).parent / "web" / "dist"
 
 app = FastAPI(title="API Security Agent", version="0.1.0")
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-
-@app.get("/")
-async def index():
-    from fastapi.responses import FileResponse
-    return FileResponse(str(STATIC_DIR / "index.html"))
+app.include_router(telemetry_router)
 
 
 # ---------------------------------------------------------------------------
@@ -467,3 +463,26 @@ async def _run_reporting(
     state.update(result)
 
     await broadcaster.send(EventType.NODE_COMPLETE, {"node": "reporting", "status": state["status"]})
+
+
+# ---------------------------------------------------------------------------
+# Dashboard static files (Vite build output). Mounted LAST so /api/* and
+# /ws/* routes registered above always take precedence. When the frontend
+# has not been built yet, "/" returns build instructions instead.
+# ---------------------------------------------------------------------------
+
+if DIST_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(DIST_DIR), html=True), name="dashboard")
+else:
+    from fastapi.responses import JSONResponse
+
+    @app.get("/")
+    async def dashboard_not_built():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Dashboard frontend not built.",
+                "build": "cd src/api_sec_agent/ui/web && npm install && npm run build",
+                "dev": "cd src/api_sec_agent/ui/web && npm run dev  (proxies /ws and /api to :9001)",
+            },
+        )

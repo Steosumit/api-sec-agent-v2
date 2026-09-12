@@ -89,4 +89,5 @@ class SkillIndex:
         """Convenience proxy to ``match_for_finding`` against this index."""
         from src.api_sec_agent.skills.matcher import match_for_finding
 
+        logger.debug("Matching candidate %s against %d skills", candidate.id, len(self._ordered))
         return match_for_finding(candidate, self._ordered)
