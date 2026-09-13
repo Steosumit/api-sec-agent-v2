@@ -16,6 +16,7 @@ LOOP_TELEMETRY_PATH = config("LOOP_TELEMETRY_PATH", default=".")
 LLM_TELEMETRY_FILE = str(Path(LLM_TELEMETRY_PATH) / "llm_telemetry.jsonl")
 DISCOVERY_TELEMETRY_FILE = str(Path(DISCOVERY_RESULTS_PATH) / "discovery_results.jsonl")
 LOOP_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "verify_loop_telemetry.jsonl")
+SKILL_MATCH_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "skill_matches.jsonl")
 
 
 def _json_default(obj):
@@ -94,3 +95,21 @@ def log_loop_record(
         **(extra or {}),
     }
     _write_jsonl(record, LOOP_TELEMETRY_FILE)
+
+
+def log_skill_match(
+    finding_id: str,
+    finding_type: str,
+    skills: list[dict],
+) -> None:
+    """Append a skill-match record to the skill matches telemetry file.
+
+    ``skills`` is a list of ``{id, name, trigger}`` dicts — one per matched skill.
+    """
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "finding_id": finding_id,
+        "finding_type": finding_type,
+        "skills": skills,
+    }
+    _write_jsonl(record, SKILL_MATCH_TELEMETRY_FILE)

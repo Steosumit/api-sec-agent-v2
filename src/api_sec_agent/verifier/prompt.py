@@ -5,6 +5,7 @@ from typing import Any
 from src.api_sec_agent.models import PrimaryFinding
 from src.api_sec_agent.skills import Skill
 
+from decouple import config
 
 def _coerce_context_item(item: Any) -> str:
     """Flatten a context entry to text.
@@ -136,7 +137,7 @@ def _render_response(finding: PrimaryFinding) -> str:
     return "\n".join(lines)
 
 
-SKILL_PER_BODY_BUDGET = 3000
+SKILL_PER_BODY_BUDGET = config("VERIFIER_SKILL_BODY_BUDGET", default=3000, cast=int)  # cast is needed as by default config returns str
 
 
 def _render_skills_block(skills: list[Skill]) -> str:

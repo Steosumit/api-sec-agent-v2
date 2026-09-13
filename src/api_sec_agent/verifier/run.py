@@ -10,7 +10,8 @@ import httpx
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import PrimaryFinding
 from src.api_sec_agent.skills import get_skill_index, match_for_finding
-from src.api_sec_agent.telemetry import log_llm_interaction, log_loop_record
+from src.api_sec_agent.telemetry import log_llm_interaction, log_loop_record, log_skill_match
+from src.api_sec_agent.ui.events import EventType
 from src.api_sec_agent.telemetry.callback import VerificationLoopCallback
 from src.api_sec_agent.verifier.graph import build_verifier
 from src.api_sec_agent.verifier.state import initial_verifier_state
@@ -164,6 +165,7 @@ async def run_verifier(
     deadline: float | None = None,
     context_history: list[str] | None = None,
     known_endpoints: list[str] | None = None,
+    broadcaster: Any | None = None,
 ) -> VerifierRunResult:
     """Verify a single candidate finding via the ReAct tool loop.
 
@@ -187,15 +189,39 @@ async def run_verifier(
         # The matcher inspects ONLY the candidate's static metadata (type,
         # url, owasp_category, description) against YAML-declared triggers.
         # Tool args and tool observations never enter this call.
+        matched_pairs: list[tuple] = []
         try:
-            seed_skills = match_for_finding(candidate, get_skill_index().all())
+            matched_pairs = match_for_finding(candidate, get_skill_index().all())
             logger.info(
                 "Verifier seed skills for %s: %s",
-                candidate.id, [s.id for s in seed_skills],
+                candidate.id, [s.id for s, _t in matched_pairs],
             )
         except Exception as e:  # noqa: BLE001 — loader must never crash the verifier
             logger.warning("Skill match failed for %s: %s", candidate.id, e)
-            seed_skills = []
+            matched_pairs = []
+
+        seed_skills = [skill for skill, _trigger in matched_pairs]
+
+        # Emit WS event + persist to JSONL telemetry
+        if matched_pairs:
+            skill_payload = [
+                {"id": s.id, "name": s.name, "trigger": t}
+                for s, t in matched_pairs
+            ]
+            if broadcaster is not None and hasattr(broadcaster, "send"):
+                try:
+                    await broadcaster.send(EventType.SKILL_MATCHED, {
+                        "id": candidate.id,
+                        "type": candidate.type,
+                        "skills": skill_payload,
+                    })
+                except Exception:
+                    logger.debug("Failed to emit SKILL_MATCHED event")
+            log_skill_match(
+                finding_id=candidate.id,
+                finding_type=candidate.type,
+                skills=skill_payload,
+            )
 
         state = initial_verifier_state(
             candidate,

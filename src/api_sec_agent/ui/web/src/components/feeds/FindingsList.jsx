@@ -36,6 +36,7 @@ export default function FindingsList({ state }) {
       {state.findings.map((f, i) => {
         const sev = (f.severity || "info").toLowerCase();
         const status = f.status || "candidate";
+        const skills = state.skillMatches[f.id] || [];
         return (
           <div key={f.id || i} className={`border border-line border-l-4 ${SEV_STYLE[sev] || "border-l-faint"} rounded-md bg-surface/40 p-3`}>
             <div className="flex items-center gap-2 flex-wrap">
@@ -46,6 +47,16 @@ export default function FindingsList({ state }) {
               </span>
             </div>
             {f.description && <div className="text-[12px] text-mute mt-1.5 leading-relaxed">{f.description}</div>}
+            {skills.length > 0 && (
+              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                <span className="text-[10px] text-dim font-mono">skills:</span>
+                {skills.map((sk) => (
+                  <span key={sk.id} className="px-1.5 py-0.5 rounded border border-ok/40 text-ok text-[10px] font-mono" title={`trigger: ${sk.trigger}`}>
+                    {sk.name || sk.id}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="flex items-center gap-3 mt-1.5 font-mono text-[11px] text-dim flex-wrap">
               {(f.method || f.url) && (
                 <span className="truncate">

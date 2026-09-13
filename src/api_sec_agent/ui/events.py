@@ -37,6 +37,7 @@ class EventType(str, Enum):
     VERIFICATION_STARTED = "verification_started"
     FINDING_VERIFIED = "finding_verified"
     FINDING_REFUTED = "finding_refuted"
+    SKILL_MATCHED = "skill_matched"
     REPORT_READY = "report_ready"
 
     PROMPT_REQUEST = "prompt_request"

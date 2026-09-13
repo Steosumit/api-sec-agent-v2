@@ -78,7 +78,7 @@ def _owasp_matches_any(owasp: str, categories: list[str]) -> bool:
 def match_for_finding(
     candidate: "PrimaryFinding",
     skills: list[Skill],
-) -> list[Skill]:
+) -> list[tuple[Skill, str]]:
     """Static trigger matching on the candidate's metadata only.
 
     Args:
@@ -87,9 +87,11 @@ def match_for_finding(
             ``SkillIndex.all()``).
 
     Returns:
-        A deduped list of matched Skills, in declaration order.
+        A deduped list of ``(Skill, trigger_type)`` tuples in declaration
+        order. ``trigger_type`` is the first criterion that fired:
+        ``finding_types`` | ``url_patterns`` | ``owasp_categories`` | ``keywords``.
     """
-    matched: list[Skill] = []
+    matched: list[tuple[Skill, str]] = []
     seen: set[str] = set()
 
     for skill in skills:
@@ -97,39 +99,36 @@ def match_for_finding(
         if skill.id in seen:
             continue
 
-        hit = False
+        trigger_type = ""
 
         finding_types = triggers.get("finding_types") or []
         if candidate.type in finding_types:
-            hit = True
+            trigger_type = "finding_types"
 
-        if not hit:
+        if not trigger_type:
             url_patterns = triggers.get("url_patterns") or []
             if _url_matches_any(candidate.url or "", url_patterns):
-                hit = True
+                trigger_type = "url_patterns"
 
-        if not hit:
+        if not trigger_type:
             owasp_cats = triggers.get("owasp_categories") or []
             if _owasp_matches_any(candidate.owasp_category or "", owasp_cats):
-                hit = True
+                trigger_type = "owasp_categories"
 
-        if not hit:
+        if not trigger_type:
             keywords = triggers.get("keywords") or []
             blob = f"{candidate.url or ''} {candidate.description or ''}"
             if _kw_matches_any(blob, keywords):
-                hit = True
+                trigger_type = "keywords"
 
-        # If we find a matching skill
-        if hit:
+        if trigger_type:
             seen.add(skill.id)
-            matched.append(skill)
-
-            # Log the match
+            matched.append((skill, trigger_type))
             logger.debug(
-                "Skill %s matched candidate %s: triggers=%s",
+                "Skill %s matched candidate %s: trigger=%s",
                 skill.id,
                 candidate.id,
-                triggers,
+                trigger_type,
             )
-            
+
     return matched

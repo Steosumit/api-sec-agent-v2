@@ -21,11 +21,13 @@ const initialState = () => ({
   stepStates: {}, // index → {running, statusCode, findings, auth}
   prompt: null, // {id, text, kind, options}
   findings: [], // newest first
+  skillMatches: {}, // findingId → [{id, name, trigger}]
   verifications: [], // newest first: {id, type, url, state, confidence, rationale}
   reportHtml: null,
   reportConfirmed: null,
   llmRecords: [], // newest first (telemetry API)
   loopRecords: [], // newest first (telemetry API)
+  skillRecords: [], // newest first (telemetry API)
   telemetryOnline: true,
 });
 
@@ -187,6 +189,16 @@ function applyEvent({ type, data = {}, timestamp }) {
       break;
     }
 
+    case "skill_matched": {
+      const skills = data.skills || [];
+      if (skills.length > 0 && data.id) {
+        set({
+          skillMatches: { ...state.skillMatches, [data.id]: skills },
+        });
+      }
+      break;
+    }
+
     case "verification_started":
       set({
         verifications: [
@@ -286,13 +298,15 @@ export function answerPrompt(answer) {
 
 async function fetchTelemetry() {
   try {
-    const [llm, loop] = await Promise.all([
+    const [llm, loop, skills] = await Promise.all([
       fetch("/api/telemetry/llm?tail=150").then((r) => r.json()),
       fetch("/api/telemetry/verify_loop?tail=250").then((r) => r.json()),
+      fetch("/api/telemetry/skill_matches?tail=100").then((r) => r.json()),
     ]);
     set({
       llmRecords: (llm.records || []).slice().reverse(),
       loopRecords: (loop.records || []).slice().reverse(),
+      skillRecords: (skills.records || []).slice().reverse(),
       telemetryOnline: true,
     });
   } catch {

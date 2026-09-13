@@ -71,6 +71,7 @@ async def _verify_one(
         known_endpoints=[
             f"{e.method.upper()} {e.url}" for e in state.get("discovered_endpoints", [])
         ],
+        broadcaster=broadcaster,
     )
 
     verification = _verification_for(result.verdict, result.rationale, result.evidence, result.turn_count)

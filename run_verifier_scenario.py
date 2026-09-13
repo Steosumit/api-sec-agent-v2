@@ -22,12 +22,12 @@ import sys
 import time
 from pathlib import Path
 
-TELEMETRY_DIR = Path("/tmp/opencode/verifier_scenario")
+TELEMETRY_DIR = Path(__file__).resolve().parent / "src/api_sec_agent/telemetry"
 TELEMETRY_DIR.mkdir(parents=True, exist_ok=True)
 
-os.environ["LLM_TELEMETRY_PATH"] = str(TELEMETRY_DIR / "llm_telemetry.jsonl")
-os.environ["DISCOVERY_RESULTS_PATH"] = str(TELEMETRY_DIR / "discovery_results.jsonl")
-os.environ["LOOP_TELEMETRY_PATH"] = str(TELEMETRY_DIR / "verify_loop_telemetry.jsonl")
+os.environ["LLM_TELEMETRY_PATH"] = str(TELEMETRY_DIR)
+os.environ["DISCOVERY_RESULTS_PATH"] = str(TELEMETRY_DIR)
+os.environ["LOOP_TELEMETRY_PATH"] = str(TELEMETRY_DIR)
 
 from src.api_sec_agent.models import FullRequest, FullResponse, PrimaryFinding  # noqa: E402
 from src.api_sec_agent.verifier.run import run_verifier  # noqa: E402

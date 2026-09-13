@@ -23,6 +23,7 @@ from src.api_sec_agent.telemetry import (
     DISCOVERY_TELEMETRY_FILE,
     LLM_TELEMETRY_FILE,
     LOOP_TELEMETRY_FILE,
+    SKILL_MATCH_TELEMETRY_FILE,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ SOURCES: dict[str, dict[str, str]] = {
     "llm": {"file": LLM_TELEMETRY_FILE, "label": "LLM Calls"},
     "verify_loop": {"file": LOOP_TELEMETRY_FILE, "label": "Verify Loop"},
     "discovery": {"file": DISCOVERY_TELEMETRY_FILE, "label": "Discovery Results"},
+    "skill_matches": {"file": SKILL_MATCH_TELEMETRY_FILE, "label": "Skill Matches"},
 }
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
