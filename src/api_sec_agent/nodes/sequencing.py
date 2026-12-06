@@ -157,19 +157,14 @@ async def _collect_steps_interactively(prompt_tool, base_url: str, instruction: 
 async def _get_user_choice(prompt_tool, sequences: list[WorkflowSequence], base_url: str) -> list[dict]:
     msg = _sequences_display(sequences)
     msg += """Choose an option:
-  1-10  —  Pick a sequence as-is
-  e     —  Edit sequence #1 (modify steps)
-  c     —  Enter a completely custom sequence
-
+  1-10  -  Pick a sequence or select multiple step as 1,2,4 or 1
+  e     -  Edit sequence #1 (modify steps)
+  c     -  Enter a completely custom sequence 
 Your choice: """
 
     choice = (await prompt_tool.ainvoke({"prompt": msg})).strip().lower()
 
-    if choice.isdigit() and choice not in ("0",):
-        idx = int(choice) - 1
-        if 0 <= idx < len(sequences):
-            return [s.model_dump() for s in sequences[idx].steps]
-
+           
     if choice == "e":
         base = sequences[0] if sequences else None
         instruction = f"""Editing Sequence #1: {base.name if base else "Custom"}
@@ -196,6 +191,41 @@ POST /identity/api/vehicle/add - Add vehicle
 """
         return await _collect_steps_interactively(prompt_tool, base_url, instruction)
 
+    # Multiple sequence selection feature    
+    if choice:
+        values = [value.strip() for value in choice.split(",")]
+
+        if not all(value.isdigit() for value in values):
+            raise ValueError(
+                "Invalid selection. Enter sequence numbers such as 1 or 1,3,5."
+            )
+
+        indexes = []
+
+        for value in values:
+            index = int(value) - 1
+
+            if not 0 <= index < len(sequences):
+                raise ValueError(
+                    f"Invalid sequence number: {value}. "
+                    f"Choose between 1 and {len(sequences)}."
+                )
+
+            indexes.append(index)
+
+        indexes = list(dict.fromkeys(indexes))
+
+        selected_steps = []
+
+        for index in indexes:
+            selected_steps.extend(
+                step.model_dump()  # json or dict data dump
+                for step in sequences[index].steps
+            )
+
+        return selected_steps  # WorkFlowStep objects
+
+    # If no valid choice was made, default to the first sequence
     if sequences:
         logger.info("Invalid choice, defaulting to sequence #1")
         return [s.model_dump() for s in sequences[0].steps]
