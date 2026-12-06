@@ -18,6 +18,7 @@ import httpx
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
+from src.api_sec_agent.core.note_tool import get_note, save_note, search_notes
 from src.api_sec_agent.verifier.state import VerifierState
 
 logger = logging.getLogger(__name__)
@@ -145,31 +146,6 @@ def tamper_object_id(
     object-level authorization."""
     return _tamper_object_id(url, new_id)
 
-
-@tool
-async def add_note(
-    key: str,
-    value: str,
-    state: Annotated[VerifierState, InjectedState] = None,  # type: ignore[assignment]
-) -> str:
-    """Store a short note (key -> value) that persists for this verification.
-    Use for observations you want to carry across turns."""
-    state["notes"][key] = value
-    return f"note saved: {key}"
-
-
-@tool
-async def read_notes(
-    key: str | None = None,
-    state: Annotated[VerifierState, InjectedState] = None,  # type: ignore[assignment]
-) -> str:
-    """Read back stored notes. With no key, returns all notes."""
-    notes = state.get("notes") or {}
-    if key is not None:
-        return str(notes.get(key, ""))
-    return "\n".join(f"{k}: {v}" for k, v in notes.items()) or "(no notes)"
-
-
 @tool
 async def capture_auth_token(
     name: str,
@@ -185,7 +161,6 @@ async def capture_auth_token(
     tokens[name] = token
     return f"session token stored under '{name}'"
 
-
 @tool
 async def submit_verdict(
     verdict: str,
@@ -200,6 +175,30 @@ async def submit_verdict(
         "submit_verdict must be intercepted by the tools node, never executed as a function"
     )
 
+# Note tool
+# Integrates with note_tool.py to provide persistent note storage across verifier sessions.
+@tool
+def add_note(key: str, value: str) -> str:
+    """Save a persistent note across verifier sessions."""
+    if not key.strip():
+        return "note rejected: key cannot be empty"
+
+    save_note(key, value)
+    return f"persistent note saved: {key}"
+
+@tool
+def read_note(key: str) -> str:
+    """Read a persistent note by key."""
+    value = get_note(key)
+    return value if value is not None else f"no note found: {key}"
+
+@tool
+def query_notes(query: str, limit: int = 20) -> str:
+    """Search persistent notes by key or value."""
+    results = search_notes(query, limit)
+    if not results:
+        return f"no notes found matching: {query}"
+    return "\n".join(f"{r['key']}: {r['value']} (updated {r['updated_at']})" for r in results)
 
 def default_tool_set(client: httpx.AsyncClient) -> list[Any]:
     return [
@@ -207,6 +206,7 @@ def default_tool_set(client: httpx.AsyncClient) -> list[Any]:
         tamper_object_id,
         capture_auth_token,
         add_note,
-        read_notes,
+        read_note,
+        query_notes,
         submit_verdict,
     ]
