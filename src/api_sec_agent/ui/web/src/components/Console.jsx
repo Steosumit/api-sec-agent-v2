@@ -3,6 +3,7 @@ import { TABS } from "../config";
 import DiscoveryFeed from "./feeds/DiscoveryFeed";
 import LlmCalls from "./feeds/LlmCalls";
 import ToolCalls from "./feeds/ToolCalls";
+import SkillsFeed from "./feeds/SkillsFeed";
 import AgentGraph from "./feeds/AgentGraph";
 import FindingsList from "./feeds/FindingsList";
 import ReportView from "./feeds/ReportView";
@@ -11,6 +12,7 @@ const PANELS = {
   discovery: DiscoveryFeed,
   llm: LlmCalls,
   tool: ToolCalls,
+  skills: SkillsFeed,
   graph: AgentGraph,
   findings: FindingsList,
   report: ReportView,

@@ -91,20 +91,40 @@ export default function AgentGraph({ state }) {
           const p = chipPos(i);
           const st = chip ? CHIP_STATES[chip.state] || "pending" : "pending";
           const c = stateColors(st);
+          const skills = chip ? state.skillMatches[chip.id]?.skills || [] : [];
+          const hasSkills = skills.length > 0;
           return (
             <div
               key={`chip-${i}`}
-              className="absolute rounded-md border flex items-center gap-1.5 px-3"
-              style={{ left: p.x, top: p.y, width: boxW - 20, height: 32, borderColor: c.ring, background: c.fill }}
+              className="absolute rounded-md border flex flex-col justify-center gap-0.5 px-3"
+              style={{ left: p.x, top: p.y, width: boxW - 20, height: hasSkills ? 46 : 32, borderColor: c.ring, background: c.fill }}
             >
-              <Bot size={11} style={{ color: c.text }} />
-              <span
-                className="text-[10.5px] font-mono truncate"
-                style={{ color: chip ? "#E6E9EF" : "#5C6376" }}
-                title={chip ? `${chip.type} @ ${chip.url}` : "idle"}
-              >
-                {chip ? `${chip.type || "finding"} · ${chip.state}` : "idle"}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <Bot size={11} style={{ color: c.text }} />
+                <span
+                  className="text-[10.5px] font-mono truncate"
+                  style={{ color: chip ? "#E6E9EF" : "#5C6376" }}
+                  title={chip ? `${chip.type} @ ${chip.url}` : "idle"}
+                >
+                  {chip ? `${chip.type || "finding"} · ${chip.state}` : "idle"}
+                </span>
+              </div>
+              {hasSkills && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  {skills.slice(0, 3).map((sk) => (
+                    <span
+                      key={sk.id}
+                      className="px-1 rounded border border-ok/40 text-ok text-[9px] font-mono truncate"
+                      title={`${sk.name || sk.id} · trigger: ${sk.trigger}`}
+                    >
+                      {sk.name || sk.id}
+                    </span>
+                  ))}
+                  {skills.length > 3 && (
+                    <span className="text-dim text-[9px] font-mono">+{skills.length - 3}</span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

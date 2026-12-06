@@ -21,7 +21,7 @@ const initialState = () => ({
   stepStates: {}, // index → {running, statusCode, findings, auth}
   prompt: null, // {id, text, kind, options}
   findings: [], // newest first
-  skillMatches: {}, // findingId → [{id, name, trigger}]
+  skillMatches: {}, // findingId → {skills: [{id, name, trigger}], url, method}
   verifications: [], // newest first: {id, type, url, state, confidence, rationale}
   reportHtml: null,
   reportConfirmed: null,
@@ -193,7 +193,10 @@ function applyEvent({ type, data = {}, timestamp }) {
       const skills = data.skills || [];
       if (skills.length > 0 && data.id) {
         set({
-          skillMatches: { ...state.skillMatches, [data.id]: skills },
+          skillMatches: {
+            ...state.skillMatches,
+            [data.id]: { skills, url: data.url || "", method: data.method || "" },
+          },
         });
       }
       break;

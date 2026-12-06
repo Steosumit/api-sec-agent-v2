@@ -36,7 +36,7 @@ export default function FindingsList({ state }) {
       {state.findings.map((f, i) => {
         const sev = (f.severity || "info").toLowerCase();
         const status = f.status || "candidate";
-        const skills = state.skillMatches[f.id] || [];
+        const skills = state.skillMatches[f.id]?.skills || [];
         return (
           <div key={f.id || i} className={`border border-line border-l-4 ${SEV_STYLE[sev] || "border-l-faint"} rounded-md bg-surface/40 p-3`}>
             <div className="flex items-center gap-2 flex-wrap">

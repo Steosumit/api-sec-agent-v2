@@ -1,6 +1,6 @@
 import {
   Radar, GitBranch, Swords, ShieldCheck, BadgeCheck, FileText,
-  Cpu, Wrench, Network, ShieldAlert, ScrollText,
+  Cpu, Wrench, Network, ShieldAlert, ScrollText, Sparkles,
 } from "lucide-react";
 
 // Pipeline stages — order matters, it's a real sequence (DESIGN.md).
@@ -31,6 +31,7 @@ export const TABS = [
   { id: "discovery", label: "Discovery", icon: Radar },
   { id: "llm", label: "LLM calls", icon: Cpu },
   { id: "tool", label: "Tool calls", icon: Wrench },
+  { id: "skills", label: "Skills", icon: Sparkles },
   { id: "graph", label: "Agent graph", icon: Network },
   { id: "findings", label: "Findings", icon: ShieldAlert },
   { id: "report", label: "Report", icon: ScrollText },
