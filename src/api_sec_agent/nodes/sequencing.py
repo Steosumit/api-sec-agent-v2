@@ -46,7 +46,30 @@ Return ONLY valid JSON matching this exact schema. No markdown, no code fences, 
       ]
     }}
   ]
-}}"""
+}}
+
+## URL PLACEHOLDER RULE
+
+Every generated workflow step must contain a directly executable URL.
+
+Do NOT use unresolved placeholders such as:
+- {username}
+- {user_id}
+- {other_username}
+- {vehicle_id}
+- {token}
+- :id
+- <id>
+
+Only use concrete values already present in the discovered endpoint URLs.
+
+If an endpoint requires a dynamic value that is not known during sequencing, place the step after the request that creates or returns that value, and describe the dependency in the purpose. Example:
+
+POST /users
+GET /users/{id}
+
+Do not emit the second step with `{id}` unless the execution engine supports runtime substitution.
+"""
 
 
 # Helper functions
