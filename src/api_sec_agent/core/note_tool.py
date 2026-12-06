@@ -6,7 +6,7 @@ from pathlib import Path
 
 # Set up the database path
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_default_notes_path = _REPO_ROOT / "src/api_sec_agent/verifier_notes.db"
+_default_notes_path = _REPO_ROOT / "src/api_sec_agent/assets/verifier_notes.db"
 _NOTES_DB = Path(
     os.getenv("API_SEC_AGENT_NOTES_DB", str(_default_notes_path))
 )
