@@ -78,13 +78,25 @@ def _owasp_matches_any(owasp: str, categories: list[str]) -> bool:
 def match_for_finding(
     candidate: "PrimaryFinding",
     skills: list[Skill],
-) -> list[tuple[Skill, str]]:
+) -> list[Skill]:
     """Static trigger matching on the candidate's metadata only.
 
     Args:
         candidate: The PrimaryFinding being verified.
         skills: The full list of Skills to test against (typically
             ``SkillIndex.all()``).
+
+    Returns:
+        A deduped list of matched Skills, in declaration order.
+    """
+    return [skill for skill, _trigger in match_for_finding_detailed(candidate, skills)]
+
+
+def match_for_finding_detailed(
+    candidate: "PrimaryFinding",
+    skills: list[Skill],
+) -> list[tuple[Skill, str]]:
+    """Like :func:`match_for_finding`, but also reports which trigger fired.
 
     Returns:
         A deduped list of ``(Skill, trigger_type)`` tuples in declaration
@@ -125,10 +137,11 @@ def match_for_finding(
             seen.add(skill.id)
             matched.append((skill, trigger_type))
             logger.debug(
-                "Skill %s matched candidate %s: trigger=%s",
+                "Skill %s matched candidate %s: trigger=%s url=%s",
                 skill.id,
                 candidate.id,
                 trigger_type,
+                candidate.url,
             )
 
     return matched

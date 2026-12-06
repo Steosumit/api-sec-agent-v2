@@ -86,11 +86,8 @@ class SkillIndex:
         return [s.id for s in self._ordered]
 
     def match(self, candidate: "PrimaryFinding") -> list[Skill]:
-        """Convenience proxy to ``match_for_finding`` against this index.
-
-        Returns only the matched Skills (trigger metadata discarded).
-        """
+        """Convenience proxy to ``match_for_finding`` against this index."""
         from src.api_sec_agent.skills.matcher import match_for_finding
 
         logger.debug("Matching candidate %s against %d skills", candidate.id, len(self._ordered))
-        return [skill for skill, _trigger in match_for_finding(candidate, self._ordered)]
+        return match_for_finding(candidate, self._ordered)

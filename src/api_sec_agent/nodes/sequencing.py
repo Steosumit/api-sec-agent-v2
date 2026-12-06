@@ -3,7 +3,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
-
+from src.api_sec_agent.telemetry import log_workflow_sequence
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.llm_output import parse_sequencing
@@ -259,6 +259,10 @@ async def sequencing_node(
     logger.info("LLM deduced %d workflow sequences", len(sequences))
 
     steps = await _get_user_choice(prompt_tool, sequences, base_url)
+
+    # Expose the sequence for external use
+
+    log_workflow_sequence(steps)
 
     logger.info("Workflow sequence finalized with %d steps", len(steps))
 

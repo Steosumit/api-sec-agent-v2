@@ -9,7 +9,7 @@ import httpx
 
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.models import PrimaryFinding
-from src.api_sec_agent.skills import get_skill_index, match_for_finding
+from src.api_sec_agent.skills import get_skill_index, match_for_finding_detailed
 from src.api_sec_agent.telemetry import log_llm_interaction, log_loop_record, log_skill_match
 from src.api_sec_agent.ui.events import EventType
 from src.api_sec_agent.telemetry.callback import VerificationLoopCallback
@@ -191,7 +191,7 @@ async def run_verifier(
         # Tool args and tool observations never enter this call.
         matched_pairs: list[tuple] = []
         try:
-            matched_pairs = match_for_finding(candidate, get_skill_index().all())
+            matched_pairs = match_for_finding_detailed(candidate, get_skill_index().all())
             logger.info(
                 "Verifier seed skills for %s: %s",
                 candidate.id, [s.id for s, _t in matched_pairs],
@@ -213,6 +213,8 @@ async def run_verifier(
                     await broadcaster.send(EventType.SKILL_MATCHED, {
                         "id": candidate.id,
                         "type": candidate.type,
+                        "url": candidate.url,
+                        "method": candidate.method,
                         "skills": skill_payload,
                     })
                 except Exception:
@@ -220,6 +222,8 @@ async def run_verifier(
             log_skill_match(
                 finding_id=candidate.id,
                 finding_type=candidate.type,
+                finding_url=candidate.url or "",
+                finding_method=candidate.method or "",
                 skills=skill_payload,
             )
 
@@ -233,6 +237,7 @@ async def run_verifier(
             deadline=deadline or _default_deadline_timestamp(420.0),
             skills=seed_skills,
         )
+        # Main
         result = await graph.ainvoke(state, {"callbacks": [callback]})
 
         verdict = result.get("verdict")

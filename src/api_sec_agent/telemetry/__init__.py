@@ -12,8 +12,10 @@ from pathlib import Path
 LLM_TELEMETRY_PATH = config("LLM_TELEMETRY_PATH", default=".")
 DISCOVERY_RESULTS_PATH = config("DISCOVERY_RESULTS_PATH", default=".")
 LOOP_TELEMETRY_PATH = config("LOOP_TELEMETRY_PATH", default=".")
+SEQUENCING_TELEMETRY_PATH = config("SEQUENCING_TELEMETRY_PATH", default=".")
 
 LLM_TELEMETRY_FILE = str(Path(LLM_TELEMETRY_PATH) / "llm_telemetry.jsonl")
+SEQUENCING_TELEMETRY_PATH = str(Path(LLM_TELEMETRY_PATH) / "sequencing_telemetry.jsonl")
 DISCOVERY_TELEMETRY_FILE = str(Path(DISCOVERY_RESULTS_PATH) / "discovery_results.jsonl")
 LOOP_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "verify_loop_telemetry.jsonl")
 SKILL_MATCH_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "skill_matches.jsonl")
@@ -101,6 +103,8 @@ def log_skill_match(
     finding_id: str,
     finding_type: str,
     skills: list[dict],
+    finding_url: str | None = None,
+    finding_method: str | None = None,
 ) -> None:
     """Append a skill-match record to the skill matches telemetry file.
 
@@ -111,5 +115,15 @@ def log_skill_match(
         "finding_id": finding_id,
         "finding_type": finding_type,
         "skills": skills,
+        "candidate_url": finding_url,
     }
     _write_jsonl(record, SKILL_MATCH_TELEMETRY_FILE)
+
+def log_workflow_sequence(workflow_sequence: list[dict]) -> None:
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": "sequencing.workflow",
+        "workflow_sequence": workflow_sequence,
+    }
+
+    _write_jsonl(record, LLM_TELEMETRY_FILE)

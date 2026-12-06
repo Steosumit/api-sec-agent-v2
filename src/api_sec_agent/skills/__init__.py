@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from src.api_sec_agent.skills.index import Skill, SkillIndex
 from src.api_sec_agent.skills.loader import discover_skill_files, default_skills_dir
-from src.api_sec_agent.skills.matcher import match_for_finding
+from src.api_sec_agent.skills.matcher import match_for_finding, match_for_finding_detailed
 
 if TYPE_CHECKING:
     from src.api_sec_agent.models import PrimaryFinding
@@ -58,5 +58,6 @@ __all__ = [
     "get_skill_index",
     "reload_skill_index",
     "match_for_finding",
+    "match_for_finding_detailed",
     "discover_skill_files",
 ]
