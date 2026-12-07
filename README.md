@@ -2,6 +2,8 @@
 
 > Autonomous, multi-agent API penetration testing pipeline — discover, sequence, probe, verify, and report OWASP API Top 10 vulnerabilities with a human-in-the-loop dashboard.
 
+_Catch low hanging hard to find bugs and verify them with ease_
+
 ![Status](https://img.shields.io/badge/status-active--development-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -23,7 +25,7 @@
 | Secondary testing | ReAct verifier (probe loop) for each candidate finding | ✅ Active |
 | Reporting | Markdown + HTML report with CVSS & remediation | ✅ Active |
 | Web dashboard | Live stepper, telemetry, HITL approvals, agent graph | ✅ Active |
-| External integration | Verifier batch pull API + Final CRS adapter callback | 🔄 In progress |
+| External integration | A2A support for other agents | 🔄 In progress |
 | Multi-tenant identity | Per-tenant auth & rate limits in Docker mode | 📅 Planned |
 
 ---
@@ -485,7 +487,7 @@ Returns the most recent verifier batch(es) for downstream consumption by the Fin
 | 2 | External verifier batch API | ✅ |
 | 2 | JSONL telemetry across all nodes | ✅ |
 | 2 | Skill-based reasoning (IDOR/SSRF/PT/BL) | ✅ |
-| 3 | Final CRS adapter webhook integration | 🔄 |
+| 3 | A2A support for other agents | 🔄 |
 | 3 | Multi-tenant identity & per-tenant rate limits | 📅 |
 | 3 | Persistent workflow/run history & diffing | 📅 |
 | 3 | Pluggable auth strategies (OAuth2, API key, mTLS) | 📅 |
