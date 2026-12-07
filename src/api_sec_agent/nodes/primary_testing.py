@@ -6,12 +6,12 @@ from typing import Any
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from src.api_sec_agent.core.prompt_loader import get_prompt
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.llm_output import parse_step_eval
 from src.api_sec_agent.models import (
     FullRequest, FullResponse, PrimaryFinding, StepEvalResult, WorkflowStep,
-    PRIMARY_FINDING_TYPES, PRIMARY_OWASP_CATEGORIES,
 )
 from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
@@ -21,118 +21,10 @@ from src.api_sec_agent.ui.events import EventType
 
 logger = logging.getLogger(__name__)
 
-_FINDING_TYPES_STR = "\n".join(f"- \"{v}\"" for v in PRIMARY_FINDING_TYPES.__args__)
-_OWASP_CATEGORIES_STR = "\n".join(f"- \"{v}\"" for v in PRIMARY_OWASP_CATEGORIES.__args__)
-
-PRIMARY_TESTING_AGENT_SYSTEM_PROMPT = """You are an API security analyst. Your job is to identify TRUE POSITIVE security vulnerabilities.
-
-## EXPECTED BEHAVIOR — DO NOT FLAG THESE
-- 401 Unauthorized / 403 Forbidden on a request without auth credentials → This is EXPECTED, not a vulnerability
-- 400 Bad Request with validation errors → Standard input validation, not a finding (unless it leaks stack traces or SQL)
-- Missing Authorization header → Expected to cause 401, not broken authentication
-- 404 Not Found → Not a vulnerability
-- 405 Method Not Allowed → Not a vulnerability
-- Rate limiting / 429 responses → Expected protection, not a finding
-- Standard security headers like X-Content-Type-Options: nosniff being present → This is GOOD, not a finding
-
-## REAL VULNERABILITIES — FLAG THESE ONLY
-- Stack traces, SQL queries, or internal paths leaked in error responses (information_disclosure)
-- CORS allowing all origins (Access-Control-Allow-Origin: *) on authenticated endpoints
-- Missing security headers like Strict-Transport-Security on HTTPS responses
-- JWT tokens or session identifiers exposed in URL query parameters
-- Accessing resources without authorization when credentials ARE provided (broken_object_level_authorization)
-- Mass assignment: response echoes back fields that should not be writable
-- Excessive data exposure: response includes sensitive fields (passwords, tokens, PII) that aren't needed
-- Server-Side Request Forgery indicators
-- Injection vulnerabilities reflected in responses
-
-## RULES
-- If you are unsure whether something is a vulnerability, use type "FINDING_NOT_SURE" / "CATEGORY_NOT_SURE"
-- If nothing is wrong, use type "FINDING_NONE_NOT_VULNERABLE" / "CATEGORY_NONE_NOT_VULNERABLE"
-- A 401 or 403 without credentials is NEVER a vulnerability — it means the auth is WORKING
-- Be conservative: false negatives are better than false positives
-- Description must be 10 words or less
-
-## OUTPUT FORMAT — YOU MUST RETURN VALID JSON ONLY
-{{
-  "purpose_description": "string - 1 sentence describing the step",
-  "state_changes": {{}},
-  "security_observations": [
-    {{
-      "type": "exact_value_below",
-      "severity": "exact_value_below",
-      "description": "max 10 words",
-      "owasp_category": "exact_value_below",
-      "evidence": "raw evidence string"
-    }}
-  ]
-}}
-
-ALLOWED type VALUES:
-{_FINDING_TYPES_STR}
-
-ALLOWED severity VALUES: "critical", "high", "medium", "low", "info"
-
-ALLOWED owasp_category VALUES:
-{_OWASP_CATEGORIES_STR}
-
-Return ONLY valid JSON. No markdown, no code fences, no explanation.
-"""
-
-
-EVAL_PROMPT = """You are an API security analyst. Analyze this API call from a workflow step:
-
-Step {step_index}: {method} {url}
-Purpose: {purpose}
-
-=== REQUEST ===
-{request_str}
-
-=== RESPONSE ===
-{response_str}
-
-Context: {context_str}
-
-Provide:
-1. "purpose_description": A concise 1-sentence description of what this step does in the application flow
-2. "state_changes": An object describing what changed (e.g., auth_token, user_id). Include extracted tokens, IDs, cookies, or session identifiers. Use empty object if nothing changed.
-3. "security_observations": An array of security findings, each with type, severity, description (max 10 words), owasp_category, and evidence."""
-
+PRIMARY_TESTING_AGENT_SYSTEM_PROMPT = get_prompt("primary_testing", "system")
 
 # Canonical examples shown to the model so it mimics a clean output shape (prevents format drift).
-EVAL_FEW_SHOT_EXAMPLES = """
-EXAMPLE 1 (no vulnerability):
-{{
-  "purpose_description": "Verify the user authentication token",
-  "state_changes": {{}},
-  "security_observations": [
-    {{
-      "type": "FINDING_NONE_NOT_VULNERABLE",
-      "severity": "info",
-      "description": "Request returned 400 input validation error",
-      "owasp_category": "CATEGORY_NONE_NOT_VULNERABLE",
-      "evidence": "Response body: Given Email is not registered!"
-    }}
-  ]
-}}
-
-EXAMPLE 2 (true positive):
-{{
-  "purpose_description": "Fetch the user dashboard data",
-  "state_changes": {{}},
-  "security_observations": [
-    {{
-      "type": "information_disclosure",
-      "severity": "medium",
-      "description": "Stack trace leaked in error response",
-      "owasp_category": "API9:2023 - Improper Inventory Management",
-      "evidence": "java.lang.NullPointerException at com.crapi..."
-    }}
-  ]
-}}
-
-Return ONLY valid JSON matching the exact schema. Use EXACT enum values from the ALLOWED lists — never paraphrase them.
-"""
+EVAL_FEW_SHOT_EXAMPLES = get_prompt("primary_testing", "evaluation_examples")
 
 
 # Internal helper functions
@@ -332,7 +224,9 @@ async def _eval_step(
     if context_history:
         context_str = "=== CONTEXT SO FAR ===\n" + "\n".join(f"  [{i}] {s}" for i, s in enumerate(context_history))
 
-    prompt = EVAL_PROMPT.format(
+    prompt = get_prompt(
+        "primary_testing",
+        "evaluation",
         step_index=step_index + 1,
         method=step.method,
         url=step.url,
@@ -366,8 +260,6 @@ async def _eval_step(
             '"security_observations": [{"type": "exact enum value", "severity": "low", '
             '"description": "max 10 words", "owasp_category": "exact enum value", '
             '"evidence": "raw evidence"}]}\n\n'
-            "ALLOWED type values:\n" + _FINDING_TYPES_STR + "\n\n"
-            "ALLOWED owasp_category values:\n" + _OWASP_CATEGORIES_STR + "\n\n"
             + "STEP TO RE-ANALYZE:\n" + prompt
         )
         result, raw_response, warnings, salvaged = await _attempt(corrective)

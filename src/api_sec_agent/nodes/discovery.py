@@ -11,6 +11,7 @@ from decouple import config
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
 
+from src.api_sec_agent.core.prompt_loader import get_prompt
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
 from src.api_sec_agent.llm_output import parse_endpoint_registry
@@ -168,62 +169,11 @@ async def _ingest_openapi_endpoints(target_url: str) -> list[EndpointInfo]:
     return _parse_openapi_endpoints(spec, target_url)
 
 
-EXPLORATION_SYSTEM_PROMPT = """You are an API discovery **explorer** on a web page. Your ONLY goal is to click around and trigger network requests.
+EXPLORATION_SYSTEM_PROMPT = get_prompt("discovery", "exploration_system")
 
-RULES:
-1. You are already on the page — DO NOT call browser_navigate.
-2. Take a snapshot to see the page. Hunt for interactive elements: links, buttons, tabs, menus, list items, cards, accordions, forms, search boxes.
-3. After every click, call browser_network_requests(static=False) to collect what was triggered.
-4. If you see a form with login fields, use prompt_user to get credentials then type and submit.
-5. Click through different elements — forms, dropdowns, cards, nav links — to trigger different API calls. If clicking one element only reloads the same page, move on to another.
-6. If the snapshot contains NO links, buttons, or other clickable elements, output the single word: NO_UI
-7. When you have explored enough, output the single word: FINISHED"""
+AUTH_AGENT_SYSTEM_PROMPT = get_prompt("discovery", "auth_system")
 
-
-AUTH_AGENT_SYSTEM_PROMPT = """You are an **authentication agent** operating a browser. Your ONLY goal is to log in to the target application (registering a new account first if one does not exist).
-
-CREDENTIALS:
-- The username/email and password are provided in your task. Use exactly those.
-- Do NOT ask the user for credentials unless the task explicitly says they are missing.
-
-WORKFLOW:
-1. If not already on the login page, call browser_navigate to reach it.
-2. Take a browser_snapshot to see the page.
-3. Find the login form (or a registration form if the account may not exist yet). Use browser_click to open it if a button/link is required.
-4. Fill the username/email and password fields with browser_type, then submit (browser_click the submit button, or browser_type with submit=true).
-5. If login fails because the account does not exist, first complete any registration flow using the same credentials, then log in.
-6. Verify authentication succeeded: check browser_network_requests for the auth request returning 2xx (e.g. POST /api/login -> 200), or confirm the page navigated to an authenticated area (dashboard/profile).
-7. When authenticated, output EXACTLY the single word: AUTH_OK
-
-RULES:
-- Never ask the user for secrets via prompt_user unless credentials were not supplied.
-- Never output the raw credentials or full tokens.
-- If you cannot authenticate after reasonable attempts, output: AUTH_FAILED"""
-
-COMPILE_PROMPT = """You are an API discovery compiler.
-
-Below are all network requests captured during page exploration. Extract API endpoints from them.
-
-NETWORK REQUESTS:
-{all_requests}
-
-Populate the "endpoints" array with discovered API endpoints.
-If a request has an API-like URL pattern (contains /api/, /v1/, /graphql, or similar), include it.
-Exclude static resources (images, CSS, fonts, js bundles).
-Exclude ANY request that returned an HTTP error status (404, 4xx, 5xx), was marked
-NOT FOUND, or failed (DNS/timeout/ERR_*). Only requests that succeeded (2xx/3xx) are
-real endpoints.
-
-Return ONLY valid JSON matching this EXACT schema — no markdown, no code fences, no extra text:
-{{
-  "endpoints": [
-    {{"url": "http://localhost:8888/full/url/path", "method": "GET", "purpose": "what this endpoint does"}}
-  ]
-}}
-The "url" field MUST be the FULL absolute URL (e.g. http://localhost:8888/identity/api/v2/user/dashboard), never a relative path."""
-
-COMPILE_SYSTEM_PROMPT = "You are an API discovery compiler. Output ONLY valid JSON matching the EndpointRegistry schema. No markdown, no code fences, no extra text."
-
+COMPILE_SYSTEM_PROMPT = get_prompt("discovery", "compile_system")
 
 async def discovery_node(
     state: AgentState,
@@ -239,7 +189,7 @@ async def discovery_node(
     if client is None:
         client = PlaywrightMCPClient()
         await client.start()
-
+    
     skipped_endpoints: list[EndpointInfo] = []
     fuzzed_endpoints: list[EndpointInfo] = []
     nuclei_endpoints: list[EndpointInfo] = []
@@ -571,7 +521,7 @@ async def compile_endpoints(
     filtered out deterministically.
     """
     failed = _failed_request_urls(all_requests)
-    compile_human = COMPILE_PROMPT.format(all_requests=all_requests)
+    compile_human = get_prompt("discovery", "compile_user", all_requests=all_requests)
 
     async def _attempt(human_prompt: str) -> tuple[list[EndpointInfo], str, bool]:
         response = await llm.ainvoke([

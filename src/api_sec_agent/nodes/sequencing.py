@@ -3,6 +3,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from src.api_sec_agent.core.prompt_loader import get_prompt
 from src.api_sec_agent.telemetry import log_workflow_sequence
 from src.api_sec_agent.state import AgentState
 from src.api_sec_agent.llm import load_llm
@@ -12,65 +13,6 @@ from src.api_sec_agent.prompt_tool import create_prompt_user_tool
 from src.api_sec_agent.telemetry import log_llm_interaction
 
 logger = logging.getLogger(__name__)
-
-DEDUCTION_PROMPT = """You are a workflow sequencing analyst. Below is a list of discovered API endpoints from a web application.
-
-ENDPOINTS:
-{endpoints_str}
-
-Your job is to construct the top 10 workflow sequences to FIND POSSIBLE API SECURITY VULNERABILITIES in this application. Each sequence is a realistic call-chain an attacker would follow to probe a specific weakness. Consider these vulnerability classes:
-
-- Broken Object Level Authorization / IDOR: accessing user information without authentication, or accessing another user's information/resources by tampering with object IDs (e.g. fetching, updating, or deleting another user's profile/book).
-- Mass Assignment: registering or updating a resource while injecting extra fields (e.g. setting admin=true, or arbitrary roles/flags during registration or update).
-- Broken Authentication: registering, logging in with weak/default credentials, and probing protected endpoints; missing token enforcement (protected endpoints reachable without an auth token).
-- Broken Function Level Authorization: normal users invoking admin-only endpoints (e.g. delete user, view all users, debug endpoints).
-- Excessive Data Exposure: endpoints that return sensitive data (debug, all-users listings) reachable by low-privilege actors.
-- Missing Rate Limiting: repeated login/register attempts.
-- Resource manipulation and business logic flows: create/read/update/delete chains that expose authorization gaps.
-
-Constructing sequences:
-- Each sequence should be a concrete call-chain over the given endpoints that would TARGET one of these vulnerabilities (e.g. register an account -> call an endpoint that should require auth WITHOUT an auth token; login as user A -> access user B's resource by ID; register with extra fields to attempt privilege escalation).
-- Use the actual discovered endpoints and their base URL. Prefer realistic, directly executable steps.
-- Include state dependencies (what must happen before what, e.g. register before login before accessing a protected resource).
-
-Return ONLY valid JSON matching this exact schema. No markdown, no code fences, no explanation.
-
-{{
-  "sequences": [
-    {{
-      "name": "short descriptive name",
-      "reasoning": "which vulnerability this sequence targets and how",
-      "steps": [
-        {{"method": "POST", "url": "https://example.com/api/auth/register", "purpose": "Register new user"}},
-        {{"method": "POST", "url": "https://example.com/api/auth/login", "purpose": "Login with credentials"}}
-      ]
-    }}
-  ]
-}}
-
-## URL PLACEHOLDER RULE
-
-Every generated workflow step must contain a directly executable URL.
-
-Do NOT use unresolved placeholders such as:
-- {username}
-- {user_id}
-- {other_username}
-- {vehicle_id}
-- {token}
-- :id
-- <id>
-
-Only use concrete values already present in the discovered endpoint URLs.
-
-If an endpoint requires a dynamic value that is not known during sequencing, place the step after the request that creates or returns that value, and describe the dependency in the purpose. Example:
-
-POST /users
-GET /users/{id}
-
-Do not emit the second step with `{id}` unless the execution engine supports runtime substitution.
-"""
-
 
 # Helper functions
 def _get_base_url(state: AgentState) -> str:
@@ -103,11 +45,11 @@ def _deduce_sequences(state: AgentState, llm) -> list[WorkflowSequence]:
     endpoints_str = _format_endpoints_for_prompt(state)
     base_url = _get_base_url(state)
 
-    deduce_human = DEDUCTION_PROMPT.format(endpoints_str=endpoints_str)
+    deduce_human = get_prompt("sequencing", "deduction", endpoints_str=endpoints_str)
 
     try:
         response = llm.invoke([
-            SystemMessage(content="You are a workflow analyst. Output ONLY valid JSON matching the schema described below. No markdown, no code fences, no extra text."),
+            SystemMessage(content=get_prompt("sequencing", "system")),
             HumanMessage(content=deduce_human),
         ])
         result = parse_sequencing(response.content).value
