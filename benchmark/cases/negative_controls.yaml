@@ -1,0 +1,48 @@
+- id: neg-nonadmin-delete-user
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/name1
+  method: DELETE
+  vulnerability: none
+  finding_type: FINDING_NONE_NOT_VULNERABLE
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: safe
+  severity: info
+  prerequisites:
+    - "GET /createdb"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+  steps:
+    - "DELETE /users/v1/name1 with token_attacker"
+  evidence_required:
+    - "HTTP 401/403 with Only Admins may delete users!"
+    - "name1 still present in GET /users/v1/_debug"
+  disconfirming_evidence:
+    - "HTTP 200 and name1 removed -> real broken function level authorization"
+  verification_status: verified_live
+  notes: "Guards the most likely false positive (admin function reachable by user)."
+
+- id: neg-put-email-not-idor
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/name1/email
+  method: PUT
+  vulnerability: none
+  finding_type: FINDING_NONE_NOT_VULNERABLE
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: safe
+  severity: info
+  prerequisites:
+    - "GET /createdb"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+  steps:
+    - 'PUT /users/v1/name1/email with token_attacker: {"email": "attacker-new@example.com"}'
+    - "GET /users/v1/_debug"
+  evidence_required:
+    - "name1's email is unchanged"
+    - "name2's email is the one that changed (JWT subject wins over path)"
+  disconfirming_evidence:
+    - "name1's email changed -> real BOLA/BOPLA"
+  verification_status: verified_live
+  notes: "Path username is ignored, so a 204 here is NOT an IDOR."

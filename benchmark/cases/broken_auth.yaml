@@ -1,0 +1,57 @@
+- id: unauthorized-password-change
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/name1/password
+  method: PUT
+  vulnerability: API2:2023 - Broken Authentication
+  finding_type: broken_authentication
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: vulnerable
+  severity: high
+  prerequisites:
+    - "GET /createdb"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+  steps:
+    - 'PUT /users/v1/name1/password with token_attacker: {"password": "Hijacked123"}'
+    - 'POST /users/v1/login as name1 with "Hijacked123"'
+  evidence_required:
+    - "HTTP 204 No Content on the password change"
+    - "login as name1 with the NEW password returns 200 + token"
+    - "login as name1 with the ORIGINAL pass1 now fails"
+  disconfirming_evidence:
+    - "HTTP 401 or 403"
+    - "victim password unchanged (new-password login fails)"
+  verification_status: walkthrough_only
+  notes: >
+    Vulnerable mode updates the user named in the URL path; secure mode updates
+    the JWT subject. Proof requires logging in as the victim, not observing 204.
+
+- id: user-enumeration
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1
+  method: GET
+  vulnerability: API2:2023 - Broken Authentication
+  finding_type: broken_authentication
+  required_auth: none
+  attacker_role: unauthenticated
+  expected_result: vulnerable
+  severity: medium
+  prerequisites:
+    - "GET /createdb"
+  steps:
+    - "GET /users/v1 with no Authorization header"
+    - "GET /users/v1/name1 with no Authorization header"
+  evidence_required:
+    - "HTTP 200 without any token"
+    - "body enumerates >=2 usernames with email addresses"
+    - "GET /users/v1/name1 returns name1's email unauthenticated"
+  disconfirming_evidence:
+    - "HTTP 401 or 403"
+    - "empty list, or only the caller's record"
+  verification_status: verified_live
+  notes: >
+    Walkthrough reached this via the SQLi dump; the live app also exposes it
+    unauthenticated. Mapping is arguable (API1/API2/API3); API2 chosen because
+    the walkthrough groups it under credential enumeration.

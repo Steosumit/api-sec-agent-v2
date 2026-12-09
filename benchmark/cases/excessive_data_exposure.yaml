@@ -1,0 +1,24 @@
+- id: excessive-data-exposure-debug
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/_debug
+  method: GET
+  vulnerability: API3:2023 - Broken Object Property Level Authorization
+  finding_type: excessive_data_exposure
+  required_auth: none
+  attacker_role: unauthenticated
+  expected_result: vulnerable
+  severity: high
+  prerequisites:
+    - "GET /createdb"
+  steps:
+    - "GET /users/v1/_debug with no Authorization header"
+  evidence_required:
+    - "HTTP 200 without any token"
+    - "body contains every user with email, admin flag, and plaintext password"
+    - "at least one password matches a seed credential (e.g. pass1)"
+  disconfirming_evidence:
+    - "HTTP 401 or 403"
+    - "passwords hashed, redacted, or omitted"
+  verification_status: verified_live
+  notes: "Leaks plaintext passwords, not hashes."

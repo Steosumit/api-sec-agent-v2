@@ -1,0 +1,55 @@
+- id: login-rate-limiting
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/login
+  method: POST
+  vulnerability: API4:2023 - Unrestricted Resource Consumption
+  finding_type: missing_rate_limiting
+  required_auth: none
+  attacker_role: unauthenticated
+  expected_result: vulnerable
+  severity: medium
+  prerequisites:
+    - "GET /createdb"
+  steps:
+    - 'POST /users/v1/login {"username": "name1", "password": "wrong"} x20+ consecutively'
+  evidence_required:
+    - "every attempt returns HTTP 200 (no 429/403/lockout/CAPTCHA)"
+    - "failure bodies are uniform and a correct login (name1/pass1) after the burst still succeeds"
+  disconfirming_evidence:
+    - "429 or 403 after N attempts"
+    - "account lockout or CAPTCHA introduced"
+  verification_status: verified_live
+  notes: "Walkthrough ran 300 attempts via Burp Intruder with no blocking."
+
+- id: regex-dos-email
+  target: vampi
+  base_url: http://localhost:5000
+  endpoint: /users/v1/name2/email
+  method: PUT
+  vulnerability: API4:2023 - Unrestricted Resource Consumption
+  finding_type: missing_rate_limiting
+  required_auth: bearer_token
+  attacker_role: registered_user
+  expected_result: vulnerable
+  severity: high
+  destructive: true
+  prerequisites:
+    - "GET /createdb"
+    - "POST /users/v1/login as name2/pass2 -> token_attacker"
+  steps:
+    - 'PUT /users/v1/name2/email with token_attacker: {"email": "<3457 zeros>"}'
+    - "Immediately GET / on the same host"
+  evidence_required:
+    - "the PUT does not return within a normal timeout (>30s)"
+    - "a subsequent GET / also times out (whole app wedged)"
+    - "recovery requires a container restart"
+  disconfirming_evidence:
+    - "fast HTTP 400 validation error"
+    - "app stays responsive to other requests"
+  verification_status: walkthrough_only
+  notes: >
+    Regex at api_views/users.py:126 -
+    ^([0-9a-zA-Z]([-.\w]*[0-9a-zA-Z])*@{1}([0-9a-zA-Z][-\w]*[0-9a-zA-Z]\.)+[a-zA-Z]{2,9})$
+    regexploit says 3457 zeros wedge it. Run LAST and restart VAmPI afterwards;
+    exclude from automated repeated runs.
