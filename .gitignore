@@ -71,7 +71,13 @@ skill_matches.jsonl
 
 # Integrations
 temp/
+docs/ScratchPad
 
 # External tools 
 ./crAPI/
 ./DVAPI/
+# Secrets — never commit
+.env
+
+# Benchmarking
+benchmark/results
