@@ -33,6 +33,8 @@ MODE=cli uv run python main.py --url http://localhost:5000 --username 'user' --p
 
 # Important Commands
 
+## Test the vulnerable VAMPI app
+
 ```bash
 BASE=${BASE:-http://localhost:5000}
 TOKEN="<auth_token from login below>"
@@ -72,4 +74,34 @@ curl -s -X PUT "$BASE/users/v1/alice/password" -H "Content-Type: application/jso
 # --- admin only ---
 curl -s -X DELETE "$BASE/users/v1/alice" -H "Authorization: Bearer $TOKEN"
 
+```
+
+## Trucate the log files
+
+```bash
+find data benchmark/results -type f -name "*.jsonl" -exec truncate -s 0 {} +
+```
+
+## Run the benchmark test
+
+```bash
+.venv/bin/python benchmark/run_benchmark.py --runs 3 --timeout 900
+```
+
+## Evaluate primary findings
+
+```bash
+.venv/bin/python benchmark/evaluate_results.py
+```
+
+## Evaluate secondary results
+
+```bash
+.venv/bin/python benchmark/evaluate_secondary.py
+```
+
+## Evaluate non-deterministic outputs with LLM as judge
+
+```bash
+.venv/bin/python benchmark/judge_nondeterministic.py --repeats 3
 ```

@@ -3,15 +3,28 @@
 ```
 benchmark/
 ├── cases/
-│   ├── bola.yaml        ← ground truth per case
+│   ├── bola.yaml              ← ground truth per case
 │   └── broken_auth.yaml
-├── run_benchmark.py     ← calls main.py via subprocess
-├── evaluate_results.py  ← LLM judge scores each run
+├── ground_truth.yaml          ← target config + case list
+├── run_benchmark.py           ← runs main.py + scores discovery
+├── evaluate_results.py        ← deterministic primary-agent evaluator
+├── evaluate_secondary.py      ← deterministic verifier (secondary) evaluator
+├── judge_nondeterministic.py  ← independent LLM judge (opencode serve)
 └── results/
-    ├── bola-r1/
+    ├── <target>-r1/           ← e.g. vampi-r1/
     │   ├── agent_output.txt
-    │   └── llm_telemetry.jsonl
-    └── results.csv
+    │   ├── run_meta.json      ← exit status, duration, cached literal_routes
+    │   ├── llm_telemetry.jsonl
+    │   ├── discovery_results.jsonl
+    │   ├── primary_findings.jsonl
+    │   ├── verify_loop_telemetry.jsonl
+    │   ├── skill_matches.jsonl
+    │   ├── discovery_eval.json
+    │   └── secondary_eval.json
+    ├── discovery_summary.csv / discovery_results.csv
+    ├── primary_summary.csv / primary_results.csv / primary_metrics.json
+    ├── secondary_summary.csv / secondary_results.csv / secondary_findings.csv / secondary_metrics.json
+    └── primary_judge.jsonl / secondary_judge.jsonl / judge_summary.csv / judge_metrics.json
 ```
 
 # Test Case Credentials
@@ -152,7 +165,7 @@ result["primary_findings"]
 
 This is produced by src/api_sec_agent/nodes/primary_testing.py and passed through main.py.
 
-For reliable evaluation, save result["primary_findings"] as JSON for every run. Do not parse only the printed text from main.py, because the printed output loses structured fields such as:
+For reliable evaluation, use saved result["primary_findings"] in telemetry logs.
 
 - type
 - url
@@ -219,7 +232,7 @@ How many skills are used?
 
 ### Verification Result
 
-Compare the final verification result with the actual finding and rationale 
+Compare the final verification result with the actual finding and rationale using llm as a judge 
 
 # Overall Metadata
 
@@ -237,7 +250,8 @@ latency
 ```bash
 .venv/bin/python benchmark/run_benchmark.py --dry-run
 
-.venv/bin/python benchmark/run_benchmark.py --runs 1 --timeout 900
+# Default is 3 runs to measure cross-run stability; use --runs 1 only for smoke tests
+.venv/bin/python benchmark/run_benchmark.py --runs 3 --timeout 900
 ```
 
 ### How the discovery evaluation works — 5 steps
@@ -252,7 +266,7 @@ After a pipeline run, two telemetry files in the run dir are read:
 Each entry is {url, method, purpose}. These are the discovered set.
 
 3. Learn the target's literal routes.
-load_literal_routes() fetches /openapi.json and keeps only paths without {...} — /users/v1/_debug, /users/v1/login, /users/v1, /createdb. This is the tie-breaker that stops a parameterised route from swallowing concrete ones.
+load_literal_routes() fetches /openapi.json and keeps only paths without {...} — /users/v1/_debug, /users/v1/login, /users/v1, /createdb. This is the tie-breaker that stops a parameterised route from swallowing concrete ones. `run_benchmark.py` caches these routes in `run_meta.json` (`literal_routes`), and all evaluators prefer the cached routes when re-scoring so results are reproducible offline.
 
 4. Match each case against the discovered set.
 For every case: walk the discovered list, require the method to agree (when both sides have one), then compare paths with {param} treated as [^/]+ in either direction:
@@ -269,3 +283,154 @@ Per-case booleans roll up into per-run coverage:
 
 Written to discovery_results.csv (per case), discovery_summary.csv (per run), and discovery_eval.json (plus the full discovered/workflow URL lists, for debugging misses).
 Note the model: discovery runs once per target, so this is coverage of a fixed ground-truth set, not per-case true/false positives. There's no penalty for extra discovered endpoints — no complete inventory exists to call them false positives.
+
+## Primary Agent Evaluation
+
+`benchmark/evaluate_results.py` is the deterministic primary-agent evaluator (the core precision/recall metric). It reads `benchmark/results/<run>/primary_findings.jsonl` and `run_meta.json`:
+
+```bash
+.venv/bin/python benchmark/evaluate_results.py
+.venv/bin/python benchmark/evaluate_results.py --run vampi-r1
+.venv/bin/python benchmark/evaluate_results.py --cases bola-book-secret,login-rate-limiting
+.venv/bin/python benchmark/evaluate_results.py --include-destructive
+```
+
+Matching and scoring rules:
+
+- A finding matches a case when its `type` equals `finding_type`, its URL matches `endpoint` via `paths_match()` (using cached `literal_routes` when available), and `method` agrees when both sides have one.
+- vulnerable case: matching finding -> **TP**; no matching finding -> **FN**.
+- safe case: matching finding -> **FP**; no matching finding -> **TN**.
+- Cross-run stability (`--runs >= 3` recommended): `pooled_metrics` aggregates counts across scored runs and computes `cross_run_agreement` (`mean_case_agreement`, `stable_cases`, `flaky_cases`, `per_case_agreement`) so non-deterministic variance is visible per case.
+
+Outputs:
+
+- `benchmark/results/primary_summary.csv` — per-run TP/FP/FN/TN, precision/recall/accuracy, unmatched findings
+- `benchmark/results/primary_results.csv` — per `(run, case)` classification and matched finding details
+- `benchmark/results/primary_metrics.json` — pooled metrics, per-run breakdown, and `per_case_agreement`
+
+## Secondary Agent Evaluation
+
+`benchmark/evaluate_secondary.py` scores the verifier stage. It only reads files
+a normal benchmark run already writes:
+
+- `benchmark/results/<run>/primary_findings.jsonl` — the last record's findings,
+  each carrying its `verification` block (`verdict`, `confidence`, `rationale`,
+  `probe_evidence`)
+- `benchmark/results/<run>/verify_loop_telemetry.jsonl` — ReAct phases
+  (`tool_call`, `observe`, `verdict`)
+- `benchmark/results/<run>/skill_matches.jsonl` — skills matched per candidate
+
+```bash
+.venv/bin/python benchmark/evaluate_secondary.py
+.venv/bin/python benchmark/evaluate_secondary.py --run vampi-r1
+.venv/bin/python benchmark/evaluate_secondary.py --cases bola-book-secret,login-rate-limiting
+.venv/bin/python benchmark/evaluate_secondary.py --include-destructive
+```
+
+Matching and verdict rules:
+
+- A case is matched to the same candidate findings as the primary evaluator
+  (type + route-aware endpoint + method). If several findings hit one case, the
+  strongest verdict wins (`confirmed` > `inconclusive` > `rejected`).
+- vulnerable case: `confirmed` -> **TP**; `rejected` -> **FN**; `inconclusive`
+  -> **FN**; no candidate reached the verifier -> **FN** (`not_verified`).
+- safe case: `confirmed` -> **FP**; any other outcome (or no candidate) -> **TN**.
+- `fn_rejected`, `fn_inconclusive` and `fn_not_verified` split the false
+  negatives so a verifier disagreement is distinguishable from a primary miss.
+- Tool-call metrics pair each `tool_call` with the following `observe` for the
+  same `finding_id` (observe carries `ms`/`status`/`error`, not the tool name).
+  Reported: total calls, calls/finding, per-tool histogram, error rate, average
+  and p95 latency. A call with no observation never completed and counts as an
+  error.
+- Skill metrics come from `skill_matches.jsonl`: matches per finding, findings
+  with/without a skill, distinct skills and a per-skill histogram.
+
+Outputs:
+
+- `benchmark/results/secondary_summary.csv` — per run: verdict TP/FP/FN/TN,
+  precision/recall/accuracy, verdict distribution, tool and skill stats
+- `benchmark/results/secondary_findings.csv` — per candidate finding
+- `benchmark/results/secondary_results.csv` — per (run, case)
+- `benchmark/results/secondary_metrics.json` — pooled metrics and `per_case_agreement`
+- `benchmark/results/<run>/secondary_eval.json` — summary, per-case/per-finding
+  rows and the raw per-finding tool calls
+
+A missing `primary_findings.jsonl` is reported as `missing_telemetry` and a
+failed run as `failed`; neither is scored as 0%.
+
+## Non-Deterministic Judge
+
+`benchmark/judge_nondeterministic.py` scores what the deterministic evaluators
+cannot: whether the evidence supports the claim and whether the verifier's
+verdict is justified. It uses an independent `opencode serve` model, not the
+pipeline's own LLM configuration.
+
+```bash
+# terminal 1 — judge endpoint (note the printed password)
+opencode serve --port 4096
+
+# terminal 2
+JUDGE_BASE_URL=http://localhost:4096 \
+JUDGE_MODEL=opencode/deepseek-v4.1-flash-free \
+JUDGE_PASSWORD=<printed password> \
+.venv/bin/python benchmark/judge_nondeterministic.py
+
+# build inputs without calling the model
+.venv/bin/python benchmark/judge_nondeterministic.py --dry-run
+
+# primary only / secondary only / repeated judgments
+.venv/bin/python benchmark/judge_nondeterministic.py --role secondary
+.venv/bin/python benchmark/judge_nondeterministic.py --repeats 3
+```
+
+One request is sent per (run, case) that the deterministic evaluators matched;
+unmatched findings have no ground-truth case and are skipped. Each request
+contains the case (`expected_result`, endpoint, evidence requirements,
+disconfirming evidence, notes) and the finding (type, URL, method, severity,
+description, evidence, request/response). Secondary requests also receive the
+verifier verdict, rationale, `probe_evidence` and the paired tool calls with
+their observations.
+
+The judge must return JSON only, with the same rubric for both roles. Every
+score is out of 10:
+
+```json
+{
+  "label": "supported|unsupported|unclear",
+  "confidence": 0.0,
+  "evidence_quality": 0.0,
+  "reasoning_completeness": 0.0,
+  "ground_truth_alignment": 0.0,
+  "missing_evidence": [],
+  "contradictions": []
+}
+```
+
+Malformed replies are retried with the validation error appended to the prompt.
+
+Primary metrics: label distribution, evidence support, ground-truth alignment,
+evidence completeness (`10 - 1.5 x missing_evidence`, floored at 0), missing and
+contradictory evidence counts, unsupported-claim rate.
+
+Secondary metrics: verdict justification quality, probe adequacy, evidence
+interpretation, rejection quality, inconclusive-case quality, confirmed quality
+and agreement between the verifier verdict and the ground truth.
+
+Every judgment record stores the model, serve URL, prompt version, temperature,
+timestamp, input hash, repeat index, retry count and the raw response for
+reproducibility. The serve prompt API has no per-request temperature, so the
+temperature is recorded metadata rather than an applied setting. With
+`--repeats N`, the metrics also report label agreement and score spread across
+repeats.
+
+Outputs:
+
+- `benchmark/results/primary_judge.jsonl`
+- `benchmark/results/secondary_judge.jsonl`
+- `benchmark/results/judge_summary.csv`
+- `benchmark/results/judge_metrics.json`
+- `benchmark/results/judge_inputs.jsonl` (`--dry-run` only)
+
+Keep the two sections separate in reporting: the deterministic TP/FP/FN/TN,
+precision, recall, tool and skill metrics remain the primary result; the judge
+scores are supplementary semantic evidence and never feed back into them.
