@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How the Benchmark Metrics Are Calculated</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #111827; --border: #334155; --text: #e5e7eb;
+    --muted: #94a3b8; --blue: #38bdf8; --green: #4ade80; --red: #f87171;
+    --yellow: #facc15; --purple: #c084fc; --orange: #fb923c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-width: 1280px; color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
+  }
+  header { padding: 24px 32px 14px; border-bottom: 1px solid var(--border); background: rgba(17,24,39,.8); }
+  h1 { margin: 0; font-size: 26px; letter-spacing: .2px; }
+  .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 13.5px; max-width: 1080px; line-height: 1.55; }
+  .meta { margin-top: 9px; font-size: 12px; color: #a5b4fc; }
+  .layout { padding: 22px 32px 40px; max-width: 1400px; margin: 0 auto; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .step { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .step .num {
+    display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+    border-radius: 50%; font-size: 12px; font-weight: 700; margin-right: 8px;
+    background: rgba(56,189,248,.15); color: #7dd3fc; border: 1px solid rgba(56,189,248,.4);
+  }
+  .step h3 { display: inline; font-size: 14px; color: #f1f5f9; }
+  .step p, .step li { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .step ul { margin: 8px 0 0 18px; padding: 0; }
+  .section { margin-top: 22px; }
+  .section h2 { margin: 0 0 12px; font-size: 16px; color: #e2e8f0; display: flex; align-items: center; gap: 10px; }
+  .section h2 .num {
+    display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+    border-radius: 50%; font-size: 13px; font-weight: 700;
+    background: rgba(56,189,248,.15); color: #7dd3fc; border: 1px solid rgba(56,189,248,.4);
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 10px; font-size: 13.5px; color: #f1f5f9; }
+  .card p, .card li { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+  .card ul { margin: 6px 0 0 18px; padding: 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: #0f172a; border: 1px solid #263247; border-radius: 5px; padding: 1px 6px; font-size: 12px; color: #cbd5e1;
+  }
+  pre {
+    margin: 8px 0 0; padding: 12px 14px; background: #0b1220; border: 1px solid #263247;
+    border-radius: 8px; color: #cbd5e1; font-size: 12px; line-height: 1.55; overflow-x: auto;
+  }
+  pre .key { color: #7dd3fc; } pre .str { color: #86efac; } pre .num { color: #fde68a; }
+  .match-rule {
+    background: #0b1220; border: 1px solid #2a2550; border-left: 3px solid var(--purple);
+    border-radius: 8px; padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px; color: #e9d5ff; line-height: 1.8;
+  }
+  .match-rule .and { color: #facc15; font-weight: 700; }
+  .match-rule .opt { color: #94a3b8; font-size: 11.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { border-bottom: 1px solid #263247; padding: 9px 10px; text-align: left; vertical-align: top; }
+  th { color: #cbd5e1; font-weight: 600; font-size: 12px; }
+  td { color: var(--muted); }
+  .matrix { display: grid; grid-template-columns: 150px 1fr 1fr; gap: 8px; }
+  .matrix .h { font-size: 11.5px; color: #94a3b8; display: flex; align-items: center; padding: 6px 8px; }
+  .matrix .h.c { justify-content: center; text-transform: uppercase; letter-spacing: .05em; }
+  .cell {
+    border-radius: 8px; padding: 14px 12px; font-size: 12.5px; line-height: 1.5; border: 1px solid;
+  }
+  .cell .tag { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .cell.tp { background: rgba(74,222,128,.08); border-color: rgba(74,222,128,.35); }
+  .cell.tp .tag { color: #86efac; }
+  .cell.tn { background: rgba(74,222,128,.08); border-color: rgba(74,222,128,.35); }
+  .cell.tn .tag { color: #86efac; }
+  .cell.fn { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.35); }
+  .cell.fn .tag { color: #fca5a5; }
+  .cell.fp { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.35); }
+  .cell.fp .tag { color: #fca5a5; }
+  .cell small { color: #94a3b8; }
+  .formula-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .formula {
+    background: #0b1220; border: 1px solid #263247; border-radius: 10px; padding: 14px 16px; text-align: center;
+  }
+  .formula .name { font-size: 12px; color: #94a3b8; text-transform: uppercase; letter-spacing: .06em; }
+  .formula .expr {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 15px; color: #e2e8f0; margin: 8px 0 4px;
+  }
+  .formula .desc { font-size: 11.5px; color: #94a3b8; }
+  .calc {
+    display: grid; grid-template-columns: repeat(4, 1fr) 1.4fr; gap: 12px; align-items: end;
+  }
+  .calc label { display: block; font-size: 11.5px; color: #94a3b8; margin-bottom: 6px; }
+  .calc input {
+    width: 100%; background: #0b1220; border: 1px solid #334155; border-radius: 8px;
+    color: #f1f5f9; font-size: 15px; padding: 8px 10px; outline: none;
+  }
+  .calc input:focus { border-color: #38bdf8; }
+  .calc-out {
+    background: #0b1220; border: 1px solid #263247; border-radius: 8px; padding: 8px 12px;
+    display: flex; gap: 18px; align-items: center; justify-content: center; min-height: 40px;
+  }
+  .calc-out span { font-size: 12px; color: #94a3b8; }
+  .calc-out b { font-size: 15px; color: #86efac; font-variant-numeric: tabular-nums; }
+  .warn { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 8px; margin-top: 12px; font-size: 12.5px; line-height: 1.55; }
+  .warn.red { background: rgba(248,113,113,.07); border: 1px solid rgba(248,113,113,.3); color: #fecaca; }
+  .warn.yellow { background: rgba(250,204,21,.06); border: 1px solid rgba(250,204,21,.3); color: #fde68a; }
+  .warn b { color: #fff; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.g { background: rgba(74,222,128,.15); color: #86efac; border: 1px solid rgba(74,222,128,.35); }
+  .pill.r { background: rgba(248,113,113,.12); color: #fca5a5; border: 1px solid rgba(248,113,113,.35); }
+  .pill.b { background: rgba(56,189,248,.12); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); }
+  .flow {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: #94a3b8;
+    background: #0b1220; border: 1px solid #263247; border-radius: 10px; padding: 12px 16px; margin-top: 12px;
+  }
+  .flow b { color: #e2e8f0; font-weight: 600; }
+  .flow .arrow { color: #64748b; }
+  .footer-note { margin-top: 20px; font-size: 11.5px; color: #7c8aa5; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>How the benchmark metrics are calculated</h1>
+  <p class="subtitle">
+    Deterministic scoring of the <strong>primary agent</strong>: match each reported finding to a ground-truth case, classify the case,
+    count TP / FN / FP / TN, then compute precision, recall, and accuracy. No LLM judge is needed for these numbers.
+  </p>
+  <div class="meta">Source: <code>docs/Benchmarking.md</code> · cases in <code>benchmark/cases/*.yaml</code> · <code>PrimaryFinding</code> in <code>src/api_sec_agent/models.py</code></div>
+</header>
+
+<div class="layout">
+
+  <!-- at-a-glance -->
+  <div class="steps">
+    <div class="step">
+      <span class="num">1</span><h3>Match</h3>
+      <p>Does a primary finding line up with the case's expected <code>finding_type</code> and endpoint?</p>
+    </div>
+    <div class="step">
+      <span class="num">2</span><h3>Classify</h3>
+      <p>Each case becomes exactly one of TP, FN, FP, or TN based on ground truth vs. what was reported.</p>
+    </div>
+    <div class="step">
+      <span class="num">3</span><h3>Count</h3>
+      <p>Sum the four buckets across all cases that were run.</p>
+    </div>
+    <div class="step">
+      <span class="num">4</span><h3>Compute</h3>
+      <p>Precision, recall, and accuracy are simple ratios of those counts.</p>
+    </div>
+  </div>
+
+  <!-- 1 match -->
+  <div class="section">
+    <h2><span class="num">1</span> Define a matching finding</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Matching rule</h3>
+        <div class="match-rule">
+          finding.type == case.finding_type<br>
+          <span class="and">AND</span> case.endpoint path is contained in finding.url<br>
+          <span class="opt">optional: finding.method == case.method</span>
+        </div>
+        <p style="margin-top:12px;">Fields come from the case YAML and from <code>PrimaryFinding</code>. URLs are normalized before comparing; only the endpoint path has to be contained in the finding URL.</p>
+      </div>
+      <div class="card">
+        <h3>Fields compared</h3>
+        <table aria-label="Fields used for matching">
+          <thead><tr><th>Case YAML</th><th>PrimaryFinding</th><th>Use</th></tr></thead>
+          <tbody>
+            <tr><td><code>finding_type</code></td><td><code>type</code></td><td>required</td></tr>
+            <tr><td><code>endpoint</code></td><td><code>url</code></td><td>required (path contains)</td></tr>
+            <tr><td><code>method</code></td><td><code>method</code></td><td>optional</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2 classify -->
+  <div class="section">
+    <h2><span class="num">2</span> Classify each case</h2>
+    <div class="card">
+      <div class="matrix">
+        <div></div>
+        <div class="h c">Matching finding exists</div>
+        <div class="h c">No matching finding</div>
+
+        <div class="h"><b style="color:#e2e8f0">Ground truth: vulnerable</b></div>
+        <div class="cell tp"><span class="tag">True Positive (TP)</span>The agent reported the expected vulnerability. <small>Correct detection.</small></div>
+        <div class="cell fn"><span class="tag">False Negative (FN)</span>The agent missed a real vulnerability. <small>Missed detection.</small></div>
+
+        <div class="h"><b style="color:#e2e8f0">Ground truth: safe</b></div>
+        <div class="cell fp"><span class="tag">False Positive (FP)</span>The agent reported a vulnerability that does not exist. <small>Noise / over-reporting.</small></div>
+        <div class="cell tn"><span class="tag">True Negative (TN)</span>No finding on a safe case. <small>Correct silence.</small></div>
+      </div>
+      <div class="warn red" style="margin-top:14px;">
+        <span>⚠</span>
+        <div><b>Do not use <code>verified_findings</code> here.</b> That measures the secondary verifier, not the primary agent. These metrics score only <code>result["primary_findings"]</code>.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3 count -->
+  <div class="section">
+    <h2><span class="num">3</span> Count the four buckets</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Counting definitions</h3>
+        <ul>
+          <li><code>TP</code> = vulnerable cases with a matching primary finding</li>
+          <li><code>FN</code> = vulnerable cases with no matching primary finding</li>
+          <li><code>FP</code> = safe cases where the primary agent reported a finding</li>
+          <li><code>TN</code> = safe cases with no primary finding</li>
+        </ul>
+        <div class="flow" style="margin-top:12px;">
+          <b>TP + FN</b><span>= all vulnerable cases</span><span class="arrow">·</span>
+          <b>FP + TN</b><span>= all safe cases</span>
+        </div>
+      </div>
+      <div class="card">
+        <h3>This dataset</h3>
+        <ul>
+          <li><span class="pill b">8 vulnerable</span> cases in the ground truth</li>
+          <li><span class="pill g">2 safe</span> negative-control cases</li>
+          <li><span class="pill r">regex-dos-email</span> is destructive → exclude it or run it separately under manual handling</li>
+        </ul>
+        <p style="margin-top:12px;">Run the same case set N times (N ≥ 3) and score each run independently; LLM output varies between runs.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 compute -->
+  <div class="section">
+    <h2><span class="num">4</span> Compute the metrics</h2>
+    <div class="formula-row">
+      <div class="formula">
+        <div class="name">Precision</div>
+        <div class="expr">TP / (TP + FP)</div>
+        <div class="desc">Of the findings reported, how many were real.</div>
+      </div>
+      <div class="formula">
+        <div class="name">Recall</div>
+        <div class="expr">TP / (TP + FN)</div>
+        <div class="desc">Of the real vulnerabilities, how many were found.</div>
+      </div>
+      <div class="formula">
+        <div class="name">Accuracy</div>
+        <div class="expr">(TP + TN) / (TP + TN + FP + FN)</div>
+        <div class="desc">Overall correct case classifications.</div>
+      </div>
+    </div>
+    <p style="font-size:12.5px;color:#94a3b8;margin:12px 0 0;">Precision and recall are the important metrics for the research question; accuracy is supporting context.</p>
+
+    <div class="card" style="margin-top:14px;">
+      <h3>Worked example <span class="pill b" style="margin-left:6px;">from docs/Benchmarking.md</span></h3>
+      <div class="calc" id="calc">
+        <div><label for="tp">TP</label><input id="tp" type="number" min="0" value="6"></div>
+        <div><label for="fp">FP</label><input id="fp" type="number" min="0" value="1"></div>
+        <div><label for="fn">FN</label><input id="fn" type="number" min="0" value="2"></div>
+        <div><label for="tn">TN</label><input id="tn" type="number" min="0" value="1"></div>
+        <div class="calc-out">
+          <span>Precision <b id="out-p">85.7%</b></span>
+          <span>Recall <b id="out-r">75.0%</b></span>
+          <span>Accuracy <b id="out-a">70.0%</b></span>
+        </div>
+      </div>
+      <div class="flow">
+        <b>Precision</b><span>= 6 / (6 + 1) = 85.7%</span>
+        <span class="arrow">·</span>
+        <b>Recall</b><span>= 6 / (6 + 2) = 75.0%</span>
+        <span class="arrow">·</span>
+        <b>Accuracy</b><span>= (6 + 1) / 10 = 70.0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5 data -->
+  <div class="section">
+    <h2><span class="num">5</span> What to save for scoring</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Minimum benchmark record</h3>
+        <p>Save <code>result["primary_findings"]</code> as JSON for every run. The evaluator only needs these fields to do deterministic matching.</p>
+<pre>{
+  <span class="key">"case_id"</span>: <span class="str">"bola-book-secret"</span>,
+  <span class="key">"expected"</span>: <span class="str">"vulnerable"</span>,
+  <span class="key">"primary_findings"</span>: [
+    {
+      <span class="key">"type"</span>: <span class="str">"broken_object_level_authorization"</span>,
+      <span class="key">"url"</span>: <span class="str">"http://localhost:5000/books/v1/victim-book"</span>,
+      <span class="key">"method"</span>: <span class="str">"GET"</span>
+    }
+  ]
+}</pre>
+      </div>
+      <div class="card">
+        <h3>Where it comes from</h3>
+        <ul>
+          <li><code>primary_testing.py</code> builds the findings and returns them in the graph state.</li>
+          <li><code>main.py</code> passes them through as <code>result["primary_findings"]</code>.</li>
+          <li>Save that structured value directly — per run, as JSON.</li>
+        </ul>
+        <div class="warn yellow" style="margin-top:12px;">
+          <span>⚠</span>
+          <div><b>Don't score the printed text.</b> <code>main.py</code>'s console output drops structured fields the evaluator needs: <code>type</code>, <code>url</code>, <code>method</code>, <code>owasp_category</code>, <code>evidence</code>, <code>confidence</code>.</div>
+        </div>
+        <p style="margin-top:12px;">The LLM judge is still useful — but only later, for the <em>quality</em> of evidence and description. It is not required for TP / FP / FN / TN.</p>
+      </div>
+    </div>
+  </div>
+
+  <p class="footer-note">
+    Fields not used for primary detection metrics: <code>verified_findings</code> and <code>verification.*</code> (secondary verifier), plus run metadata
+    such as <code>timestamp</code> and <code>latency</code>. Severity and OWASP category are recorded for later comparison, not for the primary TP/FP/FN/TN count.
+  </p>
+</div>
+
+<script>
+(function () {
+  const ids = ['tp', 'fp', 'fn', 'tn'];
+  const el = {};
+  ids.forEach(id => { el[id] = document.getElementById(id); });
+  const out = {
+    p: document.getElementById('out-p'),
+    r: document.getElementById('out-r'),
+    a: document.getElementById('out-a')
+  };
+
+  function pct(x) { return (x * 100).toFixed(1) + '%'; }
+
+  function update() {
+    const tp = Math.max(0, parseInt(el.tp.value, 10) || 0);
+    const fp = Math.max(0, parseInt(el.fp.value, 10) || 0);
+    const fn = Math.max(0, parseInt(el.fn.value, 10) || 0);
+    const tn = Math.max(0, parseInt(el.tn.value, 10) || 0);
+
+    const pDen = tp + fp, rDen = tp + fn, aDen = tp + tn + fp + fn;
+    out.p.textContent = pDen ? pct(tp / pDen) : '—';
+    out.r.textContent = rDen ? pct(tp / rDen) : '—';
+    out.a.textContent = aDen ? pct((tp + tn) / aDen) : '—';
+  }
+
+  ids.forEach(id => el[id].addEventListener('input', update));
+  update();
+})();
+</script>
+</body>
+</html>

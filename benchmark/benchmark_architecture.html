@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>APISecBench — Benchmark Architecture (api-sec-agent)</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #111827;
+    --panel-2: #1f2937;
+    --border: #334155;
+    --text: #e5e7eb;
+    --muted: #94a3b8;
+    --blue: #38bdf8;      /* external / input services */
+    --green: #4ade80;     /* success / confirmed */
+    --red: #f87171;       /* failure / missed-finding */
+    --yellow: #facc15;    /* warning / in-flight / review */
+    --purple: #c084fc;    /* agent/LLM */
+    --orange: #fb923c;    /* telemetry/evidence */
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
+    color: var(--text);
+    min-width: 1280px;
+  }
+  header {
+    padding: 24px 32px 10px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(17,24,39,0.8);
+  }
+  h1 { margin: 0; font-size: 28px; letter-spacing: 0.2px; }
+  .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; max-width: 1100px; line-height: 1.5; }
+  .meta { margin-top: 10px; font-size: 12px; color: #a5b4fc; }
+  .layout { padding: 20px 32px 32px; max-width: 1760px; margin: 0 auto; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    margin-bottom: 16px;
+  }
+  button {
+    background: #1e293b; color: var(--text); border: 1px solid #475569;
+    padding: 9px 14px; border-radius: 8px; cursor: pointer; font-size: 13px;
+    transition: all .15s ease;
+  }
+  button:hover { background: #334155; border-color: #64748b; }
+  button.primary { background: #164e63; border-color: #22d3ee; color: #ecfeff; }
+  button.active { outline: 2px solid #22d3ee; outline-offset: 1px; }
+  .status {
+    margin-left: auto; font-size: 13px; color: var(--muted);
+    padding: 8px 12px; background: #111827; border: 1px solid var(--border); border-radius: 8px;
+    min-width: 520px;
+  }
+  .status strong { color: #f8fafc; }
+  .board {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+  }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 4px 0;
+    font-size: 12px; color: var(--muted);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .panels {
+    display: grid; grid-template-columns: 1.8fr 1fr; gap: 16px; margin-top: 16px;
+  }
+  .card {
+    background: #0b1220; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 14px; color: #f1f5f9; }
+  .card p, .card li { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  .card ul { margin: 6px 0 0 18px; padding: 0; }
+  .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { background: #111827; border: 1px solid #2b3648; border-radius: 8px; padding: 10px; }
+  .kpi .label { font-size: 11px; color: #94a3b8; display: block; }
+  .kpi .value { font-size: 13px; color: #e2e8f0; margin-top: 4px; display: block; }
+  .exp-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .exp-table th, .exp-table td { border-bottom: 1px solid #263247; padding: 8px 6px; text-align: left; vertical-align: top; }
+  .exp-table th { color: #cbd5e1; font-weight: 600; }
+  .exp-table td { color: #94a3b8; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.g { background: rgba(74,222,128,.15); color: #86efac; border: 1px solid rgba(74,222,128,.35); }
+  .pill.y { background: rgba(250,204,21,.12); color: #fde68a; border: 1px solid rgba(250,204,21,.35); }
+  .pill.r { background: rgba(248,113,113,.12); color: #fca5a5; border: 1px solid rgba(248,113,113,.35); }
+  .pill.b { background: rgba(56,189,248,.12); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); }
+
+  /* SVG styles */
+  svg { width: 100%; height: auto; display: block; }
+  .box { fill: #182235; stroke-width: 1.6; }
+  .box-label { fill: #f1f5f9; font-size: 14px; font-weight: 600; font-family: inherit; }
+  .box-sub { fill: #94a3b8; font-size: 11px; font-family: inherit; }
+  .box-small { fill: #94a3b8; font-size: 10px; font-family: inherit; }
+  .arrow { stroke: #64748b; stroke-width: 1.8; fill: none; marker-end: url(#arrowhead); }
+  .arrow-flow { stroke: #64748b; stroke-width: 2; fill: none; stroke-dasharray: 7 5; marker-end: url(#arrowhead); }
+  .flow-label {
+    font-size: 11px; fill: #e2e8f0; font-family: inherit; font-weight: 600;
+    paint-order: stroke; stroke: #0b1220; stroke-width: 4px; stroke-linejoin: round;
+  }
+  .flow-label-bg { fill: #0f172a; stroke: #475569; stroke-width: 1; rx: 4; }
+  .section-title { fill: #a5b4fc; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+
+  /* Animation primitives */
+  .token { opacity: 0; }
+  .flow-path { opacity: 0.18; }
+  .flow-caption { opacity: 0; }
+  .component-pulse { filter: none; }
+
+  /* When playing, animate */
+  .playing .flow-path.f1 { opacity: 1; stroke: #38bdf8; transition: opacity .3s; }
+  .playing .flow-path.f2 { opacity: 1; stroke: #c084fc; transition: opacity .3s .8s; }
+  .playing .flow-path.f3 { opacity: 1; stroke: #facc15; transition: opacity .3s 2.0s; }
+  .playing .flow-path.f4 { opacity: 1; stroke: #fb923c; transition: opacity .3s 3.4s; }
+  .playing .flow-path.f5 { opacity: 1; stroke: #fb923c; transition: opacity .3s 4.2s; }
+  .playing .flow-path.f6 { opacity: 1; stroke: #4ade80; transition: opacity .3s 5.0s; }
+  .playing .flow-path.f7 { opacity: 1; stroke: #4ade80; transition: opacity .3s 5.8s; }
+
+  .playing .flow-caption.c1 { animation: appear .4s ease .1s forwards; }
+  .playing .flow-caption.c2 { animation: appear .4s ease .9s forwards; }
+  .playing .flow-caption.c3 { animation: appear .4s ease 2.1s forwards; }
+  .playing .flow-caption.c4 { animation: appear .4s ease 3.5s forwards; }
+  .playing .flow-caption.c5 { animation: appear .4s ease 4.3s forwards; }
+  .playing .flow-caption.c6 { animation: appear .4s ease 5.1s forwards; }
+  .playing .flow-caption.c7 { animation: appear .4s ease 5.9s forwards; }
+
+  .playing .token.t1 { animation: travel1 1.0s ease .1s forwards; }
+  .playing .token.t2 { animation: travel2 1.2s ease .9s forwards; }
+  .playing .token.t3 { animation: travel3 1.3s ease 2.1s forwards; }
+  .playing .token.t4 { animation: travel4 .9s ease 3.5s forwards; }
+  .playing .token.t5 { animation: travel5 .9s ease 4.3s forwards; }
+  .playing .token.t6 { animation: travel6 .9s ease 5.1s forwards; }
+  .playing .token.t7 { animation: travel7 .9s ease 5.9s forwards; }
+
+  .playing .pulse.p1 { animation: pulseBox 1.0s ease .0s 1; }
+  .playing .pulse.p2 { animation: pulseBox 1.0s ease .9s 1; }
+  .playing .pulse.p3 { animation: pulseBox 1.2s ease 2.2s 1; }
+  .playing .pulse.p4 { animation: pulseBox .8s ease 3.4s 1; }
+  .playing .pulse.p5 { animation: pulseBox .8s ease 4.3s 1; }
+  .playing .pulse.p6 { animation: pulseBox .8s ease 5.1s 1; }
+  .playing .pulse.p7 { animation: pulseBox 1.2s ease 6.0s 1; }
+
+  @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes pulseBox {
+    0% { filter: drop-shadow(0 0 0 rgba(255,255,255,0)); }
+    30% { filter: drop-shadow(0 0 10px rgba(250,204,21,.55)); }
+    100% { filter: drop-shadow(0 0 0 rgba(255,255,255,0)); }
+  }
+  /* token motions (approximate positions matching SVG layout) */
+  @keyframes travel1 { 0%{opacity:0; transform:translate(140px,165px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(330px,165px);} }
+  @keyframes travel2 { 0%{opacity:0; transform:translate(510px,165px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(700px,165px);} }
+  @keyframes travel3 { 0%{opacity:0; transform:translate(790px,260px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(790px,430px);} }
+  @keyframes travel4 { 0%{opacity:0; transform:translate(700px,505px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(520px,505px);} }
+  @keyframes travel5 { 0%{opacity:0; transform:translate(420px,430px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(420px,320px);} }
+  @keyframes travel6 { 0%{opacity:0; transform:translate(330px,285px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(175px,360px);} }
+  @keyframes travel7 { 0%{opacity:0; transform:translate(175px,470px);} 10%{opacity:1;} 90%{opacity:1;} 100%{opacity:0; transform:translate(175px,560px);} }
+
+  /* Static (all-visible) mode */
+  .static-mode .flow-path { opacity: 1 !important; stroke-dasharray: 7 5; transition: none !important; }
+  .static-mode .flow-path.f1 { stroke: #38bdf8; }
+  .static-mode .flow-path.f2 { stroke: #c084fc; }
+  .static-mode .flow-path.f3 { stroke: #facc15; }
+  .static-mode .flow-path.f4 { stroke: #fb923c; }
+  .static-mode .flow-path.f5 { stroke: #fb923c; }
+  .static-mode .flow-path.f6 { stroke: #4ade80; }
+  .static-mode .flow-path.f7 { stroke: #4ade80; }
+  .static-mode .flow-caption { opacity: 1 !important; animation: none !important; }
+  .static-mode .token { display: none; }
+  .static-mode .pulse { filter: none !important; animation: none !important; }
+
+  .note { margin-top: 10px; font-size: 11px; color: #7c8aa5; }
+  .hidden { display: none; }
+  .mode-tag { font-size: 11px; padding: 4px 8px; border-radius: 999px; border: 1px solid #475569; color: #cbd5e1; background: #0f172a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>APISecBench — Benchmark Architecture for <span style="color:#67e8f9">api-sec-agent</span></h1>
+  <p class="subtitle">
+    Evidence-based evaluation of an agentic OWASP API Security pipeline. A benchmark case flows from machine-readable ground truth,
+    through the agent pipeline and verifier, into telemetry, and is scored by an evaluator against expected evidence (not just a "vulnerable" verdict).
+  </p>
+  <div class="meta">Target class: vulnerable API under test (e.g., VAmPI/DVAPI) &nbsp;|&nbsp; Ground truth: <code>benchmark/ground_truth.yaml</code> + <code>benchmark/cases/*.yaml</code> &nbsp;|&nbsp; No real credentials shown</div>
+</header>
+
+<div class="layout">
+  <div class="controls">
+    <button class="primary" id="btn-play" title="Animate one benchmark case end-to-end">▶ Play case flow</button>
+    <button id="btn-step1">1. Load case</button>
+    <button id="btn-step2">2. Run agent</button>
+    <button id="btn-step3">3. Verify evidence</button>
+    <button id="btn-step4">4. Score result</button>
+    <button id="btn-static">Static view (all visible)</button>
+    <button id="btn-reset">Reset</button>
+    <span class="mode-tag" id="mode-tag">Mode: animated (ready)</span>
+    <div class="status" id="status"><strong>Status:</strong> Ready. Click <em>Play case flow</em> to watch one ground-truth case move through the benchmark.</div>
+  </div>
+
+  <div class="board" id="board">
+    <svg viewBox="0 0 1280 720" role="img" aria-label="APISecBench benchmark architecture diagram showing case flow from ground truth through agent pipeline, telemetry, evaluator, and metrics">
+      <defs>
+        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+        </marker>
+        <marker id="arrowBlue" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#38bdf8" />
+        </marker>
+        <marker id="arrowPurple" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#c084fc" />
+        </marker>
+        <marker id="arrowYellow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#facc15" />
+        </marker>
+        <marker id="arrowOrange" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#fb923c" />
+        </marker>
+        <marker id="arrowGreen" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#4ade80" />
+        </marker>
+        <filter id="glow" x="-10%" y="-20%" width="130%" height="160%">
+          <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#facc15" flood-opacity="0.45"/>
+        </filter>
+      </defs>
+
+      <!-- Background sections -->
+      <rect x="20" y="40" width="300" height="640" rx="12" fill="#0a1422" stroke="#1f334d" />
+      <text x="40" y="68" class="section-title">Benchmark Inputs</text>
+
+      <rect x="350" y="40" width="580" height="320" rx="12" fill="#0a1422" stroke="#2a2550" />
+      <text x="370" y="68" class="section-title">Agent Under Test (api-sec-agent)</text>
+
+      <rect x="350" y="390" width="580" height="290" rx="12" fill="#0a1422" stroke="#3a2f1a" />
+      <text x="370" y="418" class="section-title">Evidence &amp; Scoring</text>
+
+      <rect x="960" y="40" width="300" height="640" rx="12" fill="#0a1422" stroke="#1f3a2a" />
+      <text x="980" y="68" class="section-title">Benchmark Outputs</text>
+
+      <!-- INPUTS -->
+      <g class="pulse p1" id="comp-ground-truth">
+        <rect x="50" y="100" width="240" height="120" rx="10" class="box" stroke="#38bdf8"/>
+        <text x="70" y="128" class="box-label">Ground Truth</text>
+        <text x="70" y="148" class="box-sub">ground_truth.yaml + cases/*.yaml</text>
+        <text x="70" y="168" class="box-small">• case id / endpoint / method</text>
+        <text x="70" y="183" class="box-small">• expected: vulnerable | safe</text>
+        <text x="70" y="198" class="box-small">• evidence_required (HTTP/body)</text>
+        <text x="70" y="213" class="box-small" fill="#7dd3fc">source of truth for scoring</text>
+      </g>
+
+      <g id="comp-target">
+        <rect x="50" y="260" width="240" height="95" rx="10" class="box" stroke="#38bdf8"/>
+        <text x="70" y="288" class="box-label">Target API (authorized)</text>
+        <text x="70" y="308" class="box-sub">VAmPI / DVAPI (vulnerable lab)</text>
+        <text x="70" y="328" class="box-small">Stateful REST API, seeded users</text>
+        <text x="70" y="343" class="box-small">No real credentials in diagram</text>
+      </g>
+
+      <g id="comp-config">
+        <rect x="50" y="395" width="240" height="90" rx="10" class="box" stroke="#60a5fa"/>
+        <text x="70" y="423" class="box-label">Experiment Config</text>
+        <text x="70" y="443" class="box-sub">A: baseline  B: +skills  C: +hardened</text>
+        <text x="70" y="463" class="box-small">Same cases, repeated runs (N≥3)</text>
+        <text x="70" y="478" class="box-small">Only config changes between runs</text>
+      </g>
+
+      <!-- AGENT PIPELINE -->
+      <g class="pulse p2" id="comp-runner">
+        <rect x="390" y="110" width="180" height="110" rx="10" class="box" stroke="#c084fc"/>
+        <text x="410" y="138" class="box-label">Benchmark Runner</text>
+        <text x="410" y="158" class="box-sub">run_benchmark.py (planned)</text>
+        <text x="410" y="178" class="box-small">• truncate telemetry</text>
+        <text x="410" y="193" class="box-small">• load case + run pipeline</text>
+        <text x="410" y="208" class="box-small">• save output per run</text>
+      </g>
+
+      <g id="comp-pipeline">
+        <rect x="620" y="95" width="290" height="245" rx="10" class="box" stroke="#c084fc"/>
+        <text x="640" y="123" class="box-label">LangGraph Pipeline</text>
+        <text x="640" y="142" class="box-sub">Discovery → Sequencing → Primary → Secondary → Report</text>
+
+        <rect x="640" y="156" width="250" height="30" rx="6" fill="#1e1b4b" stroke="#6366f1"/>
+        <text x="652" y="176" class="box-small" fill="#c7d2fe">1. Discovery (ffuf / browser / OpenAPI)</text>
+
+        <rect x="640" y="192" width="250" height="30" rx="6" fill="#1e1b4b" stroke="#6366f1"/>
+        <text x="652" y="212" class="box-small" fill="#c7d2fe">2. Sequencing (LLM workflows + HITL gate)</text>
+
+        <rect x="640" y="228" width="250" height="30" rx="6" fill="#312e81" stroke="#818cf8"/>
+        <text x="652" y="248" class="box-small" fill="#e0e7ff">3. Primary testing (execute + analyze)</text>
+
+        <rect x="640" y="264" width="250" height="30" rx="6" fill="#3b1f5c" stroke="#c084fc"/>
+        <text x="652" y="284" class="box-small" fill="#f3e8ff">4. Secondary verifier (ReAct probe loop)</text>
+
+        <rect x="640" y="300" width="250" height="28" rx="6" fill="#172554" stroke="#60a5fa"/>
+        <text x="652" y="319" class="box-small" fill="#dbeafe">5. Reporting (Markdown/HTML, CVSS)</text>
+      </g>
+
+      <!-- EVIDENCE / SCORING -->
+      <g class="pulse p4" id="comp-telemetry">
+        <rect x="620" y="445" width="290" height="100" rx="10" class="box" stroke="#fb923c"/>
+        <text x="640" y="473" class="box-label">Telemetry &amp; Evidence (JSONL)</text>
+        <text x="640" y="493" class="box-sub">llm_telemetry / verify_loop / discovery / skill_matches</text>
+        <text x="640" y="513" class="box-small">tool calls, prompts, responses, verifier turns, timings</text>
+        <text x="640" y="528" class="box-small" fill="#fdba74">evidence = HTTP response + object ownership / effect</text>
+      </g>
+
+      <g class="pulse p5" id="comp-evaluator">
+        <rect x="390" y="445" width="180" height="120" rx="10" class="box" stroke="#4ade80"/>
+        <text x="410" y="473" class="box-label">Evaluator</text>
+        <text x="410" y="493" class="box-sub">evaluate_results.py (planned)</text>
+        <text x="410" y="513" class="box-small">compare finding ↔ ground truth</text>
+        <text x="410" y="528" class="box-small">check evidence_required met</text>
+        <text x="410" y="543" class="box-small">TP / FP / FN / TN label</text>
+        <text x="410" y="558" class="box-small" fill="#86efac">verdict alone is insufficient</text>
+      </g>
+
+      <g class="pulse p6" id="comp-compare">
+        <rect x="70" y="525" width="200" height="70" rx="10" class="box" stroke="#4ade80"/>
+        <text x="90" y="553" class="box-label">Case Match</text>
+        <text x="90" y="573" class="box-sub">expected vs observed + evidence</text>
+        <text x="90" y="588" class="box-small">e.g. BOLA: user_a reads user_b</text>
+      </g>
+
+      <!-- OUTPUTS -->
+      <g class="pulse p7" id="comp-metrics">
+        <rect x="990" y="110" width="240" height="150" rx="10" class="box" stroke="#4ade80"/>
+        <text x="1010" y="138" class="box-label">Metrics &amp; Report</text>
+        <text x="1010" y="158" class="box-sub">per case + aggregate</text>
+        <text x="1010" y="180" class="box-small">• Precision / Recall / F1 / Accuracy</text>
+        <text x="1010" y="197" class="box-small">• TP / FP / FN counts</text>
+        <text x="1010" y="214" class="box-small">• time, requests, LLM/tool calls</text>
+        <text x="1010" y="231" class="box-small">• verifier turns, approvals</text>
+        <text x="1010" y="248" class="box-small" fill="#86efac">reproducible result table</text>
+      </g>
+
+      <g id="comp-experiments">
+        <rect x="990" y="300" width="240" height="145" rx="10" class="box" stroke="#facc15"/>
+        <text x="1010" y="328" class="box-label">Experiment Comparison</text>
+        <text x="1010" y="350" class="box-small"><tspan fill="#93c5fd">A. Baseline</tspan> — current pipeline</text>
+        <text x="1010" y="370" class="box-small"><tspan fill="#86efac">B. Skill-assisted</tspan> — +skill guides</text>
+        <text x="1010" y="390" class="box-small"><tspan fill="#fca5a5">C. Hardened verifier</tspan> — +injection defense</text>
+        <text x="1010" y="415" class="box-small" fill="#fde68a">same cases × N runs → compare deltas</text>
+        <text x="1010" y="432" class="box-small" fill="#fde68a">accuracy vs cost (requests/time)</text>
+      </g>
+
+      <g id="comp-artifacts">
+        <rect x="990" y="485" width="240" height="110" rx="10" class="box" stroke="#60a5fa"/>
+        <text x="1010" y="513" class="box-label">Artifacts</text>
+        <text x="1010" y="533" class="box-sub">audit report + raw evidence</text>
+        <text x="1010" y="553" class="box-small">• finding + CVSS + remediation</text>
+        <text x="1010" y="570" class="box-small">• JSONL telemetry per run</text>
+        <text x="1010" y="587" class="box-small">• CSV/JSON summary for plots</text>
+      </g>
+
+      <!-- STATIC CONNECTORS (always visible as faint structure) -->
+      <path class="arrow" d="M 290 160 L 388 160" />
+      <path class="arrow" d="M 570 165 L 618 165" />
+      <path class="arrow" d="M 765 340 L 765 443" />
+      <path class="arrow" d="M 620 505 L 572 505" />
+      <path class="arrow" d="M 420 445 L 250 523" />
+      <path class="arrow" d="M 170 525 L 170 395 L 170 357" style="marker-end:url(#arrowhead); stroke:#64748b; stroke-width:1.4; stroke-dasharray:4 4;"/>
+      <path class="arrow" d="M 170 595 L 170 640 L 1110 640 L 1110 597" style="marker-end:url(#arrowhead); stroke:#64748b; stroke-width:1.4; stroke-dasharray:4 4;"/>
+      <path class="arrow" d="M 910 210 L 988 190" />
+      <path class="arrow" d="M 910 505 L 988 530" />
+      <path class="arrow" d="M 290 305 L 620 305" style="marker-end:url(#arrowhead); stroke:#64748b; stroke-width:1.4; stroke-dasharray:4 4;"/>
+
+      <!-- ANIMATED FLOW OVERLAYS -->
+      <!-- F1: ground truth -> runner -->
+      <path id="f1" class="flow-path f1" d="M 290 155 L 388 155" stroke="#38bdf8" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowBlue)"/>
+      <!-- F2: runner -> pipeline -->
+      <path id="f2" class="flow-path f2" d="M 570 160 L 618 160" stroke="#c084fc" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowPurple)"/>
+      <!-- F3: pipeline -> telemetry -->
+      <path id="f3" class="flow-path f3" d="M 790 340 L 790 443" stroke="#facc15" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowYellow)"/>
+      <!-- F4: telemetry -> evaluator -->
+      <path id="f4" class="flow-path f4" d="M 620 500 L 572 500" stroke="#fb923c" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowOrange)"/>
+      <!-- F5: evaluator reads ground truth / case match -->
+      <path id="f5" class="flow-path f5" d="M 430 445 L 250 523" stroke="#fb923c" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowOrange)"/>
+      <!-- F6: case match -> metrics -->
+      <path id="f6" class="flow-path f6" d="M 175 595 L 175 645 L 1110 645 L 1110 597" stroke="#4ade80" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowGreen)"/>
+      <!-- F7: pipeline result -> metrics -->
+      <path id="f7" class="flow-path f7" d="M 910 200 L 988 185" stroke="#4ade80" stroke-width="3" fill="none" stroke-dasharray="8 5" marker-end="url(#arrowGreen)"/>
+
+      <!-- FLOW CAPTION LABELS -->
+      <g class="flow-caption c1">
+        <rect x="292" y="126" width="96" height="20" rx="4" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="300" y="140" class="flow-label" fill="#7dd3fc">case YAML</text>
+      </g>
+      <g class="flow-caption c2">
+        <rect x="572" y="126" width="44" height="20" rx="4" fill="#0f172a" stroke="#c084fc" stroke-width="1"/>
+        <text x="579" y="140" class="flow-label" fill="#d8b4fe">run</text>
+      </g>
+      <g class="flow-caption c3">
+        <rect x="796" y="372" width="132" height="20" rx="4" fill="#0f172a" stroke="#facc15" stroke-width="1"/>
+        <text x="803" y="386" class="flow-label" fill="#fde68a">finding + tool trace</text>
+      </g>
+      <g class="flow-caption c4">
+        <rect x="574" y="470" width="44" height="20" rx="4" fill="#0f172a" stroke="#fb923c" stroke-width="1"/>
+        <text x="581" y="484" class="flow-label" fill="#fdba74">evidence</text>
+      </g>
+      <g class="flow-caption c5">
+        <rect x="286" y="456" width="112" height="20" rx="4" fill="#0f172a" stroke="#fb923c" stroke-width="1"/>
+        <text x="293" y="470" class="flow-label" fill="#fdba74">expected result</text>
+      </g>
+      <g class="flow-caption c6">
+        <rect x="548" y="650" width="176" height="20" rx="4" fill="#0f172a" stroke="#4ade80" stroke-width="1"/>
+        <text x="555" y="664" class="flow-label" fill="#86efac">TP/FP/FN + metrics row</text>
+      </g>
+      <g class="flow-caption c7">
+        <rect x="917" y="160" width="72" height="20" rx="4" fill="#0f172a" stroke="#4ade80" stroke-width="1"/>
+        <text x="924" y="174" class="flow-label" fill="#86efac">verdict</text>
+      </g>
+
+      <!-- MOVING TOKENS -->
+      <g class="token t1"><circle r="7" fill="#38bdf8"/><text x="10" y="4" font-size="10" fill="#7dd3fc">case</text></g>
+      <g class="token t2"><circle r="7" fill="#c084fc"/><text x="10" y="4" font-size="10" fill="#d8b4fe">prompt</text></g>
+      <g class="token t3"><circle r="7" fill="#facc15"/><text x="10" y="4" font-size="10" fill="#fde68a">probe</text></g>
+      <g class="token t4"><circle r="7" fill="#fb923c"/><text x="10" y="4" font-size="10" fill="#fdba74">trace</text></g>
+      <g class="token t5"><circle r="7" fill="#fb923c"/><text x="10" y="4" font-size="10" fill="#fdba74">expected</text></g>
+      <g class="token t6"><circle r="7" fill="#4ade80"/><text x="10" y="4" font-size="10" fill="#86efac">score</text></g>
+      <g class="token t7"><circle r="7" fill="#4ade80"/><text x="10" y="4" font-size="10" fill="#86efac">report</text></g>
+
+      <!-- Step callouts (static context) -->
+      <g id="callout-case">
+        <rect x="50" y="610" width="240" height="58" rx="8" fill="#111d2e" stroke="#38bdf8" stroke-dasharray="4 3"/>
+        <text x="65" y="631" class="box-small" fill="#bae6fd">Example case (from ground truth):</text>
+        <text x="65" y="649" class="box-small" fill="#e0f2fe">bola-book-secret | API1:BOLA | expected: vulnerable</text>
+        <text x="65" y="662" class="box-small" fill="#7dd3fc">evidence: user_a can read user_b's secret</text>
+      </g>
+
+      <g id="callout-verdict">
+        <rect x="990" y="620" width="240" height="48" rx="8" fill="#112117" stroke="#4ade80" stroke-dasharray="4 3"/>
+        <text x="1005" y="640" class="box-small" fill="#bbf7d0">Scoring rule:</text>
+        <text x="1005" y="656" class="box-small" fill="#dcfce7">correct only when verdict AND evidence match</text>
+      </g>
+
+      <!-- Small note on target arrow -->
+      <text x="330" y="295" font-size="10" fill="#64748b">HTTP/tool calls</text>
+    </svg>
+
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Input / external system</span>
+      <span><i class="dot" style="background:#c084fc"></i>Agent / LLM pipeline</span>
+      <span><i class="dot" style="background:#fb923c"></i>Telemetry / evidence</span>
+      <span><i class="dot" style="background:#4ade80"></i>Success / scoring output</span>
+      <span><i class="dot" style="background:#facc15"></i>Warning / experiment variant / in-flight</span>
+      <span><i class="dot" style="background:#f87171"></i>Failure (missed/false positive) — used in result states</span>
+      <span><i class="dot" style="background:#64748b"></i>Static relationship</span>
+    </div>
+    <div class="note">Static view shows every component and flow at once. Animated view plays one case through the pipeline step-by-step. No real credentials, secrets, or internal hostnames are included.</div>
+  </div>
+
+  <div class="panels">
+    <div class="card">
+      <h3>What the benchmark measures (evidence-first)</h3>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <span class="label">Primary (detection quality)</span>
+          <span class="value">TP / FP / FN / TN, Precision, Recall, F1, Accuracy — computed by comparing agent finding + evidence to ground truth.</span>
+        </div>
+        <div class="kpi">
+          <span class="label">Operational (cost / behavior)</span>
+          <span class="value">Execution time, HTTP requests, LLM calls, tool calls, verifier turns, human approvals. (Token/cost fields are planned; not yet in telemetry.)</span>
+        </div>
+        <div class="kpi">
+          <span class="label">Pass condition</span>
+          <span class="value">A case is correct only when the verdict matches <em>and</em> the required evidence is present (e.g., unauthorized object returned / state changed).</span>
+        </div>
+        <div class="kpi">
+          <span class="label">Repeatability</span>
+          <span class="value">Each case run N≥3 times. Telemetry truncated before run; outputs saved per run to handle LLM variance.</span>
+        </div>
+      </div>
+
+      <table class="exp-table" aria-label="Experiment comparison">
+        <thead>
+          <tr><th>Experiment</th><th>Change</th><th>What it tests</th><th>Signal</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="pill b">A. Baseline</span></td>
+            <td>Current pipeline as-is</td>
+            <td>Default detection capability</td>
+            <td>Baseline precision/recall &amp; cost</td>
+          </tr>
+          <tr>
+            <td><span class="pill g">B. Skill-assisted</span></td>
+            <td>Enable relevant skill guides (e.g., IDOR/business-logic)</td>
+            <td>Does guided reasoning improve evidence quality?</td>
+            <td>Recall ↑, fewer unnecessary probes, better verifier accuracy</td>
+          </tr>
+          <tr>
+            <td><span class="pill r">C. Hardened verifier</span></td>
+            <td>Prompt-injection in API response + hardened verifier rules</td>
+            <td>Does malicious response text sway the verdict?</td>
+            <td>Verdict stability under adversarial evidence</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Flow narrative (the animated case)</h3>
+      <ul>
+        <li><strong style="color:#7dd3fc">1. Load case:</strong> Runner reads a ground-truth case (endpoint, expected result, evidence required) and selects the experiment config.</li>
+        <li><strong style="color:#d8b4fe">2. Run agent:</strong> The LangGraph pipeline discovers/sequences/executes tests against the authorized target API.</li>
+        <li><strong style="color:#fde68a">3. Verify evidence:</strong> The secondary verifier re-probes the candidate finding; tool calls and observations are recorded as JSONL telemetry.</li>
+        <li><strong style="color:#86efac">4. Score result:</strong> Evaluator compares the agent verdict + evidence to ground truth → TP/FP/FN/TN and operational metrics.</li>
+      </ul>
+      <p style="margin-top:12px;"><strong style="color:#e2e8f0">Why this matters:</strong> existing pentest-agent benchmarks mostly target host/CTF or CVE reproduction. APISecBench targets <em>stateful OWASP API</em> cases (BOLA/BFLA/BOPLA/auth/rate-limit) where "exploit code ran" is not the same as "vulnerability proven."</p>
+      <p id="case-detail" style="margin-top:12px; padding:10px; background:#111827; border:1px solid #334155; border-radius:8px;">
+        <strong style="color:#f8fafc">Selected case:</strong> <span style="color:#7dd3fc">bola-book-secret</span><br/>
+        <span style="color:#94a3b8">Expected:</span> <span class="pill r">vulnerable (API1:BOLA)</span><br/>
+        <span style="color:#94a3b8">Evidence required:</span> <span style="color:#cbd5e1">HTTP 200 for unauthorized object access; response contains another user's secret.</span><br/>
+        <span style="color:#94a3b8">Score:</span> <span id="score-pill" class="pill y">awaiting run</span>
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const board = document.getElementById('board');
+  const status = document.getElementById('status');
+  const modeTag = document.getElementById('mode-tag');
+  const scorePill = document.getElementById('score-pill');
+  const btnPlay = document.getElementById('btn-play');
+  const btnStatic = document.getElementById('btn-static');
+  const btnReset = document.getElementById('btn-reset');
+  const btns = [btnPlay, btnStatic, btnReset,
+    document.getElementById('btn-step1'),
+    document.getElementById('btn-step2'),
+    document.getElementById('btn-step3'),
+    document.getElementById('btn-step4')];
+
+  const steps = {
+    1: { msg: '<strong>Step 1 — Load case:</strong> Runner loads <code>bola-book-secret</code> (expected: vulnerable, evidence: unauthorized object read). Telemetry is truncated; config = baseline/skill/hardened.', score: ['awaiting run', 'y'], focus: ['f1','c1'] },
+    2: { msg: '<strong>Step 2 — Run agent:</strong> Pipeline executes discovery → sequencing → primary testing against the authorized target API and emits a candidate finding.', score: ['candidate emitted', 'y'], focus: ['f2','c2','f7','c7'] },
+    3: { msg: '<strong>Step 3 — Verify evidence:</strong> Secondary verifier re-probes (ReAct loop). JSONL telemetry records the probe, response, and observation used as evidence.', score: ['evidence collected', 'y'], focus: ['f3','c3','f4','c4'] },
+    4: { msg: '<strong>Step 4 — Score result:</strong> Evaluator compares verdict + evidence to ground truth. Match on both → <span style="color:#86efac">TP (correct detection)</span>.', score: ['TP — correct (verdict+evidence)', 'g'], focus: ['f5','c5','f6','c6'] }
+  };
+
+  function clearActive() { btns.forEach(b => b.classList.remove('active')); }
+  function setStatus(html) { status.innerHTML = html; }
+  function setScore(text, cls) {
+    scorePill.textContent = text;
+    scorePill.className = 'pill ' + cls;
+  }
+  function resetVisual() {
+    board.classList.remove('playing', 'static-mode');
+    // restart animations by cloning svg? simpler: remove/re-add playing class with reflow
+    void board.offsetWidth;
+    // reset flow opacities/captions handled by class removal; tokens reset by reflow on replay
+    document.querySelectorAll('.flow-path').forEach(el => { el.style.opacity = ''; el.style.stroke = ''; });
+    document.querySelectorAll('.flow-caption').forEach(el => { el.style.opacity = ''; el.style.animation = 'none'; });
+  }
+  function hardReset() {
+    clearActive();
+    resetVisual();
+    modeTag.textContent = 'Mode: animated (ready)';
+    setScore('awaiting run', 'y');
+    setStatus('<strong>Status:</strong> Ready. Click <em>Play case flow</em> to watch one ground-truth case move through the benchmark.');
+    // clear inline animation overrides
+    document.querySelectorAll('.flow-caption').forEach(el => { el.style.animation = ''; });
+  }
+
+  function playAll() {
+    clearActive(); btnPlay.classList.add('active');
+    resetVisual();
+    // force reflow so animations restart
+    document.querySelectorAll('.flow-caption').forEach(el => { el.style.animation = ''; });
+    void board.offsetWidth;
+    board.classList.add('playing');
+    modeTag.textContent = 'Mode: animated (playing)';
+    setScore('running...', 'y');
+    setStatus('<strong>Playing:</strong> case → runner → agent pipeline → verifier/telemetry → evaluator → metrics. Watch the labeled flows.');
+    // timed status updates
+    const timers = [
+      setTimeout(() => { setStatus(steps[1].msg); }, 100),
+      setTimeout(() => { setStatus(steps[2].msg); setScore('candidate emitted','y'); }, 1100),
+      setTimeout(() => { setStatus(steps[3].msg); setScore('evidence collected','y'); }, 3600),
+      setTimeout(() => { setStatus(steps[4].msg); setScore('TP — correct (verdict+evidence)','g'); modeTag.textContent = 'Mode: animated (complete)'; }, 6000)
+    ];
+    board._timers = timers;
+  }
+
+  function showStatic() {
+    clearActive(); btnStatic.classList.add('active');
+    if (board._timers) board._timers.forEach(clearTimeout);
+    resetVisual();
+    board.classList.add('static-mode');
+    modeTag.textContent = 'Mode: static (all visible)';
+    setScore('example: TP — correct', 'g');
+    setStatus('<strong>Static view:</strong> all components and every data flow are visible at once (no animation). Use this as the fallback/readable architecture view.');
+  }
+
+  function showStep(n) {
+    clearActive();
+    document.getElementById('btn-step' + n).classList.add('active');
+    if (board._timers) board._timers.forEach(clearTimeout);
+    resetVisual();
+    board.classList.add('static-mode'); // show all, then highlight focus
+    modeTag.textContent = 'Mode: step ' + n + ' of 4';
+    // dim all, then highlight focused
+    document.querySelectorAll('.flow-path').forEach(el => { el.style.opacity = '0.12'; });
+    document.querySelectorAll('.flow-caption').forEach(el => { el.style.opacity = '0.15'; });
+    const s = steps[n];
+    s.focus.forEach(cls => {
+      document.querySelectorAll('.' + cls).forEach(el => { el.style.opacity = '1'; });
+    });
+    // map focus class to color
+    const colorMap = {f1:'#38bdf8',f2:'#c084fc',f3:'#facc15',f4:'#fb923c',f5:'#fb923c',f6:'#4ade80',f7:'#4ade80'};
+    s.focus.forEach(cls => {
+      document.querySelectorAll('.' + cls).forEach(el => { if (colorMap[cls]) el.style.stroke = colorMap[cls]; });
+    });
+    setStatus(s.msg);
+    setScore(s.score[0], s.score[1]);
+  }
+
+  btnPlay.addEventListener('click', playAll);
+  btnStatic.addEventListener('click', showStatic);
+  btnReset.addEventListener('click', function(){ if (board._timers) board._timers.forEach(clearTimeout); hardReset(); });
+  document.getElementById('btn-step1').addEventListener('click', () => showStep(1));
+  document.getElementById('btn-step2').addEventListener('click', () => showStep(2));
+  document.getElementById('btn-step3').addEventListener('click', () => showStep(3));
+  document.getElementById('btn-step4').addEventListener('click', () => showStep(4));
+
+  // Start in static-friendly ready state but with faint flows; show static by default for readability
+  showStatic();
+})();
+</script>
+</body>
+</html>
