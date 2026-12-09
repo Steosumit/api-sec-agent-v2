@@ -13,11 +13,6 @@
     "docs-langchain": {
       "type": "remote",
       "url": "https://docs.langchain.com/mcp"
-    },
-    "eraser": {
-      "type": "remote",
-      "url": "https://app.eraser.io/api/mcp",
-      "enabled": true
     }
   }
 }

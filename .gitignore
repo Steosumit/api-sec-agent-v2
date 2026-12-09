@@ -68,6 +68,11 @@ discovery_results.jsonl
 llm_telemetry.jsonl
 verify_loop_telemetry.jsonl
 skill_matches.jsonl
+opencode.json
+help
+_*
+ScratchPad
+
 
 # Integrations
 temp/

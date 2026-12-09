@@ -1,3 +1,9 @@
+Useful API keys:
+local-model-infer: sk-94caab48323cfadb-7cfe24-4e14330d
+frontier-model-infer: sk-94caab48323cfadb-00f5c8-7cffe1d3
+
+We use omniroute to route the traffic between models and use api keys to distinguish between model combos
+
 Secondary Testing prompt:
 
 Verifier MVP — implementation plan
