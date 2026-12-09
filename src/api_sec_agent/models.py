@@ -77,17 +77,6 @@ class PrimaryFinding(BaseModel):
     verification: "VerificationResult | None" = Field(default=None, description="Result of the dual-stage verification, once run")
 
 
-class ProbeSpec(BaseModel):
-    """A crafted re-probe used to actively confirm a candidate finding."""
-    method: str = Field(..., description="HTTP method (GET, POST, PUT, DELETE, PATCH)")
-    url: str = Field(..., description="Full URL to probe")
-    body: str = Field(default="", description="Request body payload")
-    headers: dict[str, str] = Field(default_factory=dict, description="Request headers for the probe")
-    expect_status: int | None = Field(default=None, description="Expected status code that would confirm the finding (None = any)")
-    expect_match: str = Field(default="", description="Regex substring expected in the response body that would confirm the finding")
-    description: str = Field(default="", description="Human-readable description of what this probe checks")
-
-
 class VerificationResult(BaseModel):
     verified: bool = Field(..., description="Whether the verifier confirmed the finding")
     verdict: Literal["confirmed", "rejected", "inconclusive"] = Field(
@@ -100,23 +89,11 @@ class VerificationResult(BaseModel):
     probe_evidence: list[str] = Field(default_factory=list, description="Evidence collected from active re-probes")
 
 
-class VerifierVerdict(BaseModel):
-    """Raw structured output from the isolated verifier LLM."""
-    verdict: Literal["confirmed", "refuted", "needs_more_evidence"] = ...
-    confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="0.0-1.0 confidence in the verdict")
-    rationale: str = Field(default="", description="Reasoning, based ONLY on the evidence provided")
-    additional_probes: list[str] = Field(default_factory=list, description="Suggested additional probes, if any")
-
-
 class ConfirmedVulnerability(BaseModel):
     finding: PrimaryFinding = Field(..., description="The verified finding")
     verification: VerificationResult = Field(..., description="Verification that confirmed it")
     remediation: str = Field(default="", description="Suggested remediation guidance")
     cvss: float = Field(default=0.0, ge=0.0, le=10.0, description="Approximate CVSS v3 score")
-
-
-_ConfirmedVulnerability = ConfirmedVulnerability
-_FindingStatus = FindingStatus
 
 
 class WorkflowStep(BaseModel):
@@ -144,14 +121,6 @@ class SequencingSequence(BaseModel):
 
 class SequencingOutput(BaseModel):
     sequences: list[SequencingSequence] = Field(..., description="List of deduced workflow sequences")
-
-class StepResult(BaseModel):
-    step: WorkflowStep = Field(..., description="The workflow step that was executed")
-    request: FullRequest = Field(..., description="The HTTP request that was sent")
-    response: FullResponse = Field(..., description="The HTTP response that was received")
-    summary: str = Field(default="", description="LLM-generated summary of this step's purpose and behavior")
-    extracted_context: dict[str, str] = Field(default_factory=dict, description="State extracted from this step (tokens, IDs, etc.)")
-    findings: List[PrimaryFinding] = Field(default_factory=list, description="Security findings from this step")
 
 # Model to capture response from primary_testing_agent LLM
 class StepEvalResult(BaseModel):

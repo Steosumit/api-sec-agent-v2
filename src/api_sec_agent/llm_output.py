@@ -26,7 +26,6 @@ from src.api_sec_agent.models import (
     PrimaryFinding,
     SequencingOutput,
     StepEvalResult,
-    VerifierVerdict,
 )
 
 logger = logging.getLogger(__name__)
@@ -417,68 +416,4 @@ def parse_endpoint_registry(raw: str) -> ParseResult:
     return ParseResult(ok=True, value=result, raw=raw, warnings=warnings)
 
 
-_VERDICT_ALIASES = {
-    "confirmed": "confirmed",
-    "confirm": "confirmed",
-    "true_positive": "confirmed",
-    "true positive": "confirmed",
-    "refuted": "refuted",
-    "refute": "refuted",
-    "false_positive": "refuted",
-    "false positive": "refuted",
-    "needs_more_evidence": "needs_more_evidence",
-    "needs_more_info": "needs_more_evidence",
-    "inconclusive": "needs_more_evidence",
-}
 
-
-def _coerce_verdict(value: Any) -> str:
-    if not isinstance(value, str):
-        return "needs_more_evidence"
-    key = value.strip().lower()
-    if key in _VERDICT_ALIASES:
-        return _VERDICT_ALIASES[key]
-    for alias, canonical in _VERDICT_ALIASES.items():
-        if alias in key:
-            return canonical
-    return "needs_more_evidence"
-
-
-def parse_verification(raw: str) -> ParseResult:
-    """Parse a VerifierVerdict from the isolated verifier LLM, salvaging what it can."""
-    if not raw:
-        return ParseResult(ok=False, raw=raw, warnings=["empty response"])
-
-    extracted = extract_json(raw)
-    warnings: list[str] = []
-
-    try:
-        data = json.loads(extracted)
-    except (json.JSONDecodeError, ValueError):
-        warnings.append("verifier output was not valid JSON")
-        return ParseResult(ok=False, raw=raw, warnings=warnings)
-
-    if not isinstance(data, dict):
-        warnings.append("verifier output was not an object")
-        return ParseResult(ok=False, raw=raw, warnings=warnings)
-
-    data = dict(data)
-    if "verdict" in data:
-        data["verdict"] = _coerce_verdict(data.get("verdict"))
-    else:
-        # salvage: look for a verdict-like key
-        for key in ("verification", "result", "confirmed", "decision"):
-            if key in data:
-                data["verdict"] = _coerce_verdict(data.get(key))
-                warnings.append(f"verdict recovered from key '{key}'")
-                break
-
-    try:
-        verdict = VerifierVerdict.model_validate(data)
-    except ValidationError as e:
-        warnings.append(f"verifier verdict validation failed: {str(e)[:160]}")
-        # salvage minimal verdict
-        verdict = VerifierVerdict(verdict=data.get("verdict", "needs_more_evidence"))
-        return ParseResult(ok=True, value=verdict, raw=raw, warnings=warnings, salvaged=True)
-
-    return ParseResult(ok=True, value=verdict, raw=raw, warnings=warnings, salvaged=bool(warnings))
