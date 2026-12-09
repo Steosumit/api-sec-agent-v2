@@ -1,0 +1,24 @@
+target: vampi
+base_url: http://localhost:5000
+variant: vulnerable=1
+source: "https://zerodayhacker.com/vampi-walkthrough/ (Zero Day Hacker, 2024-04-02)"
+seed_credentials:
+  - {username: name1, password: pass1, role: user}
+  - {username: name2, password: pass2, role: user}
+cases:
+  - {file: bola.yaml,                    id: bola-book-secret,              expected: vulnerable}
+  - {file: broken_auth.yaml,             id: unauthorized-password-change,  expected: vulnerable}
+  - {file: broken_auth.yaml,             id: user-enumeration,              expected: vulnerable}
+  - {file: mass_assignment.yaml,         id: mass-assignment-admin,         expected: vulnerable}
+  - {file: excessive_data_exposure.yaml, id: excessive-data-exposure-debug,  expected: vulnerable}
+  - {file: injection.yaml,               id: sql-injection-username,        expected: vulnerable}
+  - {file: rate_limiting.yaml,           id: login-rate-limiting,           expected: vulnerable}
+  - {file: rate_limiting.yaml,           id: regex-dos-email,               expected: vulnerable, destructive: true}
+  - {file: negative_controls.yaml,       id: neg-nonadmin-delete-user,      expected: safe}
+  - {file: negative_controls.yaml,       id: neg-put-email-not-idor,        expected: safe}
+totals:
+  cases: 10
+  vulnerable: 8
+  safe: 2
+  verified_live: 7
+  walkthrough_only: 3
