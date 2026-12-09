@@ -1,7 +1,8 @@
-# When i ask for code suggestions
+# When I ask for code suggestions
 
+Be very specific of the suggestion asked. *Do not overshare*
 Do not provide the entire block of code, only share the important part of the block if the change is small.
-If the change is big show the entire block. 
+If the change is big show the entire block.
 
 # Instruction for answer questions related to the codebase to the user
 
