@@ -19,6 +19,7 @@ Outputs
     benchmark/results/<target>-r<N>/run_meta.json
     benchmark/results/<target>-r<N>/llm_telemetry.jsonl
     benchmark/results/<target>-r<N>/discovery_results.jsonl
+    benchmark/results/<target>-r<N>/primary_findings.jsonl
     benchmark/results/<target>-r<N>/discovery_eval.json
     benchmark/results/discovery_results.csv
     benchmark/results/discovery_summary.csv
@@ -272,6 +273,16 @@ def _load_run_meta(run_dir: Path) -> dict:
     return {"exit_code": None, "timed_out": False}
 
 
+def resolve_literal_routes(
+    run_dir: Path, live_routes: frozenset[str] = frozenset()
+) -> frozenset[str]:
+    """Return literal routes cached in run_meta.json, or fall back to live_routes."""
+    cached = _load_run_meta(run_dir).get("literal_routes")
+    if isinstance(cached, list) and cached:
+        return frozenset(str(r) for r in cached if isinstance(r, str) and r)
+    return live_routes
+
+
 def collect_endpoints(run_dir: Path) -> tuple[list[dict], list[dict]]:
     """Return (raw discovered endpoints, approved workflow steps)."""
     raw: list[dict] = []
@@ -326,15 +337,24 @@ def seed_target(base_url: str, username: str, password: str) -> None:
         print(f"[warn] seeding failed: {exc}", file=sys.stderr)
 
 
-def run_pipeline(run_dir: Path, base_url: str, username: str, password: str, timeout: int) -> dict:
+def run_pipeline(
+    run_dir: Path,
+    base_url: str,
+    username: str,
+    password: str,
+    timeout: int | None = None,
+    literal_routes: frozenset[str] = frozenset(),
+) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
+    # Updates the env variables to change the location of telemetry files to prevent disturbing the actual pipeline records
     env.update(
         {
             "MODE": "ui",  # skip the :9001 HTTP server thread in headless runs
             "LLM_TELEMETRY_PATH": str(run_dir),
             "DISCOVERY_RESULTS_PATH": str(run_dir),
             "LOOP_TELEMETRY_PATH": str(run_dir),
+            "PRIMARY_FINDINGS_PATH": str(run_dir),
             "PYTHONPATH": os.pathsep.join(
                 p for p in [str(REPO_ROOT), env.get("PYTHONPATH", "")] if p
             ),
@@ -358,7 +378,7 @@ def run_pipeline(run_dir: Path, base_url: str, username: str, password: str, tim
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout= timeout if timeout is not None else None,
         )
         stdout, stderr, exit_code = proc.stdout, proc.stderr, proc.returncode
     except subprocess.TimeoutExpired as exc:
@@ -376,6 +396,7 @@ def run_pipeline(run_dir: Path, base_url: str, username: str, password: str, tim
         "timed_out": timed_out,
         "started": started.isoformat(),
         "duration_s": round((datetime.now(timezone.utc) - started).total_seconds(), 1),
+        "literal_routes": sorted(literal_routes),
     }
     (run_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
     return meta
@@ -493,7 +514,7 @@ def main() -> int:
     parser.add_argument("--seed", dest="seed", action="store_true", default=True,
                         help="GET /createdb and create the BOLA victim book before each run")
     parser.add_argument("--no-seed", dest="seed", action="store_false")
-    parser.add_argument("--timeout", type=int, default=900, help="per-run timeout seconds")
+    parser.add_argument("--timeout", type=int, default=None, help="per-run timeout seconds")
     parser.add_argument("--dry-run", action="store_true", help="resolve cases and check target, no pipeline")
     parser.add_argument("--score-only", action="store_true", help="re-score existing results/<run>/ dirs")
     parser.add_argument("--fail-fast", action="store_true",
@@ -527,7 +548,9 @@ def main() -> int:
             return 2
         summaries, rows = [], []
         for rd in run_dirs:
-            s, r = score_run(rd.name, cases, _load_run_meta(rd), rd, literal_routes)
+            s, r = score_run(
+                rd.name, cases, _load_run_meta(rd), rd, resolve_literal_routes(rd, literal_routes)
+            )
             summaries.append(s)
             rows.extend(r)
             if s["error"]:
@@ -570,7 +593,7 @@ def main() -> int:
         if args.seed:
             seed_target(base_url, username, password)
 
-        meta = run_pipeline(run_dir, base_url, username, password, args.timeout)
+        meta = run_pipeline(run_dir, base_url, username, password, args.timeout, literal_routes)
         summary, run_rows = score_run(run_id, cases, meta, run_dir, literal_routes)
         summaries.append(summary)
         rows.extend(run_rows)
