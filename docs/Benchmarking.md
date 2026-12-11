@@ -1,3 +1,7 @@
+
+
+Starts with the run_benchmark.py file that tries to replicate what main.py and main_web.py are doing. That is start the program. It changes the env vars and makes configuration ready for the run_pipeline function to run and invoke the langgraph graph.
+
 # Expected Directory Structure
 
 ```

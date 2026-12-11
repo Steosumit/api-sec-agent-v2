@@ -12,7 +12,7 @@ Adjust paths accordingly
 
 ```bash
 cd ~/vulnerable_apps/VAMPI
-sudo docker run -p 5000:5000 vampi_docker:lates
+sudo docker run -p 5000:5000 vampi_docker:latest
 ```
 
 
