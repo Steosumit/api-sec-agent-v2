@@ -192,8 +192,8 @@ POST /identity/api/vehicle/add - Add vehicle
 
     # If no valid choice was made, default to the first sequence
     if sequences:
-        logger.info("Invalid choice, defaulting to sequence #1")
-        return [s.model_dump() for s in sequences[0].steps]
+        logger.info("Invalid choice, defaulting to ALL sequences (%d)", len(sequences))
+        return [step.model_dump() for sequence in sequences for step in sequence.steps]
 
     return []
 

@@ -5,8 +5,10 @@ import os
 
 from src.api_sec_agent.graph import create_graph
 from src.api_sec_agent.state import AgentState
+from src.api_sec_agent.telemetry import log_primary_findings
 
 logger = logging.getLogger(__name__)
+
 
 async def run_pipeline(target_url: str, credentials: dict[str, str]):
     print(f"Starting API Security Agent on: {target_url}")
@@ -45,6 +47,8 @@ async def run_pipeline(target_url: str, credentials: dict[str, str]):
     findings = result["primary_findings"]
     verified = result.get("verified_findings", [])
     report = result.get("report", "")
+
+    log_primary_findings(findings)
 
     print("\n--- Pipeline Complete ---")
     print(f"Discovered {len(eps)} endpoints")

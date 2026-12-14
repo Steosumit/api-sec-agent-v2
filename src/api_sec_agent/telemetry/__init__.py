@@ -13,12 +13,14 @@ LLM_TELEMETRY_PATH = config("LLM_TELEMETRY_PATH", default=".")
 DISCOVERY_RESULTS_PATH = config("DISCOVERY_RESULTS_PATH", default=".")
 LOOP_TELEMETRY_PATH = config("LOOP_TELEMETRY_PATH", default=".")
 SEQUENCING_TELEMETRY_PATH = config("SEQUENCING_TELEMETRY_PATH", default=".")
+PRIMARY_FINDINGS_PATH = config("PRIMARY_FINDINGS_PATH", default=".")
 
 LLM_TELEMETRY_FILE = str(Path(LLM_TELEMETRY_PATH) / "llm_telemetry.jsonl")
 SEQUENCING_TELEMETRY_PATH = str(Path(LLM_TELEMETRY_PATH) / "sequencing_telemetry.jsonl")
 DISCOVERY_TELEMETRY_FILE = str(Path(DISCOVERY_RESULTS_PATH) / "discovery_results.jsonl")
 LOOP_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "verify_loop_telemetry.jsonl")
 SKILL_MATCH_TELEMETRY_FILE = str(Path(LOOP_TELEMETRY_PATH) / "skill_matches.jsonl")
+PRIMARY_FINDINGS_TELEMETRY_FILE = str(Path(PRIMARY_FINDINGS_PATH) / "primary_findings.jsonl")
 
 
 def _json_default(obj):
@@ -61,6 +63,17 @@ def log_llm_interaction(
         "turn": turn,
     }
     _write_jsonl(record, LLM_TELEMETRY_FILE)
+
+
+def log_primary_findings(primary_findings: list[dict], path: str | None = None) -> None:
+    """Append the pipeline run's primary findings to primary_findings.jsonl."""
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": "primary.findings",
+        "count": len(primary_findings),
+        "primary_findings": primary_findings,
+    }
+    _write_jsonl(record, path or PRIMARY_FINDINGS_TELEMETRY_FILE)
 
 
 def log_discovery_result(result: dict, path: str | None = None) -> dict:
@@ -127,3 +140,14 @@ def log_workflow_sequence(workflow_sequence: list[dict]) -> None:
     }
 
     _write_jsonl(record, LLM_TELEMETRY_FILE)
+
+
+def log_primary_findings(primary_findings: list[dict], path: str | None = None) -> None:
+    """Append the pipeline run's primary findings to primary_findings.jsonl."""
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": "primary.findings",
+        "count": len(primary_findings),
+        "primary_findings": primary_findings,
+    }
+    _write_jsonl(record, path or PRIMARY_FINDINGS_TELEMETRY_FILE)

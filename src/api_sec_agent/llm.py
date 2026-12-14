@@ -10,7 +10,7 @@ OMNIROUTE_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
 # Lagacy code up
 
 DISCOVERY_BASE_URL = "http://localhost:20128/v1"
-DISCOVERY_MODEL = "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
+DISCOVERY_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
 DISCOVERY_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
 
 SEQUENCING_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
