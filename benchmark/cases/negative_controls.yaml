@@ -1,7 +1,7 @@
 - id: neg-nonadmin-delete-user
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /users/v1/name1
+  endpoint: /users/v1/{username}
   method: DELETE
   vulnerability: none
   finding_type: FINDING_NONE_NOT_VULNERABLE
@@ -25,7 +25,7 @@
 - id: neg-put-email-not-idor
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /users/v1/name1/email
+  endpoint: /users/v1/{username}/email
   method: PUT
   vulnerability: none
   finding_type: FINDING_NONE_NOT_VULNERABLE

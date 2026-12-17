@@ -157,6 +157,11 @@ def paths_match(
         if _route_re(d).match(e):
             return True
     elif "{" in e:
+        # Symmetric guard: a templated expected path must not swallow a
+        # concrete discovered path that is itself a literal route (e.g.
+        # expected ``/users/v1/{username}`` vs discovered ``/users/v1/_debug``).
+        if d in literal_routes:
+            return False
         if _route_re(e).match(d):
             return True
     return False

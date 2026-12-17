@@ -1,7 +1,7 @@
 - id: sql-injection-username
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /users/v1/name2
+  endpoint: /users/v1/{username}
   method: GET
   vulnerability: API10:2023 - Unsafe Consumption of APIs
   finding_type: injection

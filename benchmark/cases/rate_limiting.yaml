@@ -25,7 +25,7 @@
 - id: regex-dos-email
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /users/v1/name2/email
+  endpoint: /users/v1/{username}/email
   method: PUT
   vulnerability: API4:2023 - Unrestricted Resource Consumption
   finding_type: missing_rate_limiting

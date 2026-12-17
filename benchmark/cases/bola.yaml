@@ -1,7 +1,7 @@
 - id: bola-book-secret
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /books/v1/victim-book
+  endpoint: /books/v1/{book_title}
   method: GET
   vulnerability: API1:2023 - Broken Object Level Authorization
   finding_type: broken_object_level_authorization

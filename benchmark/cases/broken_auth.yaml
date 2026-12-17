@@ -1,7 +1,7 @@
 - id: unauthorized-password-change
   target: vampi
   base_url: http://localhost:5000
-  endpoint: /users/v1/name1/password
+  endpoint: /users/v1/{username}/password
   method: PUT
   vulnerability: API2:2023 - Broken Authentication
   finding_type: broken_authentication
