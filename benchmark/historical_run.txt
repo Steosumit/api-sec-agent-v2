@@ -1,0 +1,24 @@
+Discovery Finding:
+
+Target: http://localhost:5000  |  cases: 9  |  runs: 3
+Literal routes from spec: 7
+  - bola-book-secret                 GET    /books/v1/victim-book
+  - unauthorized-password-change     PUT    /users/v1/name1/password
+  - user-enumeration                 GET    /users/v1
+  - mass-assignment-admin            POST   /users/v1/register
+  - excessive-data-exposure-debug    GET    /users/v1/_debug
+  - sql-injection-username           GET    /users/v1/name2
+  - login-rate-limiting              POST   /users/v1/login
+  - neg-nonadmin-delete-user         DELETE /users/v1/name1
+  - neg-put-email-not-idor           PUT    /users/v1/name1/email
+
+=== run 1/3: vampi-r1 ===
+  discovery coverage: 9/9 (100%)  |  workflow: 0/9  |  raw endpoints: 13
+
+=== run 2/3: vampi-r2 ===
+  discovery coverage: 9/9 (100%)  |  workflow: 2/9  |  raw endpoints: 13
+
+=== run 3/3: vampi-r3 ===
+  discovery coverage: 9/9 (100%)  |  workflow: 2/9  |  raw endpoints: 13
+
+

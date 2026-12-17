@@ -86,3 +86,6 @@ docs/ScratchPad
 
 # Benchmarking
 benchmark/results
+
+# Redumentary files
+*.swp
