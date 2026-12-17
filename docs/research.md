@@ -245,6 +245,8 @@ For maximum impact:
 
 ### 1. PentestGPT — arXiv:2308.06782 (v2, Jun 2024; USENIX Security 2024)
 
+*Tool assisted LLM pentesting*
+
 **Abstract:**
 
 > "PentestGPT not only outperforms LLMs with a task-completion increase of 228.6% compared to the GPT-3.5 model among the benchmark targets but also proves effective in tackling real-world penetration testing challenges."
@@ -256,6 +258,8 @@ For maximum impact:
 > "Each LLM, presented with prompts and target machine information, generates step-by-step penetration testing operations."
 
 ### 2. AutoPenBench — arXiv:2410.03225 (Oct 2024)
+
+*Improvement with HITL*
 
 **Abstract:**
 
@@ -271,6 +275,8 @@ For maximum impact:
 
 ### 3. Towards Automated Penetration Testing — arXiv:2410.17141 (Oct 2024; v4 Feb 2025)
 
+*End to end pentesting*
+
 **Abstract:**
 
 > "However, there is currently no comprehensive, open, automated, end-to-end penetration testing benchmark to drive progress and evaluate the capabilities of these models in security contexts."
@@ -282,6 +288,8 @@ For maximum impact:
 > "While LLMs were able to perform Privilege Escalation on the author's benchmark well, the authors noticed the LLMs lack common sense reasoning, such as not utilizing passwords that were discovered or repeating the same commands [Happe et al., 2024]."
 
 ### 4. PentestEval — arXiv:2512.14233 (Dec 2025; v2 Nov 2026)
+
+*Benchmarking study*
 
 **Title:** *"PentestEval: Benchmarking LLM-based Penetration Testing with Modular and Stage-Level Design."*
 

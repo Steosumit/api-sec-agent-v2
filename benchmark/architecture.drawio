@@ -1,0 +1,237 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T19:20:00.000Z" agent="Antigravity" version="24.7.17" type="device">
+  <diagram id="overview-flow" name="1. Benchmark Architecture">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="820" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- Title -->
+        <mxCell id="title-1" value="api-sec-agent — Benchmarking Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontStyle=1;fontColor=#1e293b;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="560" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle-1" value="End-to-end flow: Ground Truth &amp; Target Setup → Pipeline Execution → Telemetry → Deterministic &amp; LLM-Judge Scoring" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="760" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Group 1: Inputs -->
+        <mxCell id="grp-inputs" value="1. Benchmark Inputs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontSize=13;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="240" height="330" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-gt" value="&lt;b&gt;Ground Truth &amp;amp; Cases&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;ground_truth.yaml + cases/*.yaml&lt;br&gt;10 cases (8 vulnerable, 2 safe)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0c4a6e;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60" y="145" width="200" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-target" value="&lt;b&gt;Target App (VAmPI)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;http://localhost:5000 (vulnerable=1)&lt;br&gt;Seeded: name1, name2, victim-book&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0c4a6e;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60" y="245" width="200" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-runner" value="&lt;b&gt;Benchmark Runner&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;run_benchmark.py --runs N&lt;br&gt;Resets seed state per run (r1..rN)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="60" y="340" width="200" height="70" as="geometry"/>
+        </mxCell>
+
+        <!-- Group 2: Agent Under Test -->
+        <mxCell id="grp-agent" value="2. Agent Under Test (api-sec-agent / main.py)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#c4b5fd;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontSize=13;fontStyle=1;fontColor=#4c1d95;" vertex="1" parent="1">
+          <mxGeometry x="330" y="100" width="320" height="330" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-disc" value="&lt;b&gt;Stage 1: Discovery &amp;amp; Sequencing&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Crawls / ingests OpenAPI &amp;amp; builds workflow&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#3b0764;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="355" y="145" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-primary" value="&lt;b&gt;Stage 2: Primary Agent (Pentester)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Tests endpoints &amp;amp; emits candidate findings&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#3b0764;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="355" y="240" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-secondary" value="&lt;b&gt;Stage 3: Secondary Agent (Verifier)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;ReAct loop + skills → confirmed / rejected / inconclusive&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;fontColor=#3b0764;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="355" y="335" width="270" height="75" as="geometry"/>
+        </mxCell>
+
+        <!-- Group 3: Telemetry -->
+        <mxCell id="grp-telemetry" value="3. Run Telemetry (results/&lt;target&gt;-r&lt;N&gt;/)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#fcd34d;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontSize=13;fontStyle=1;fontColor=#78350f;" vertex="1" parent="1">
+          <mxGeometry x="700" y="100" width="270" height="330" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-tel-disc" value="&lt;b&gt;Discovery Telemetry&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;discovery_results.jsonl&lt;br&gt;llm_telemetry.jsonl (workflow_sequence)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="145" width="230" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-tel-prim" value="&lt;b&gt;Primary Findings&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;primary_findings.jsonl&lt;br&gt;(type, url, method, evidence, verification)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="240" width="230" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-tel-sec" value="&lt;b&gt;Verifier Trace &amp;amp; Skills&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;verify_loop_telemetry.jsonl&lt;br&gt;skill_matches.jsonl + run_meta.json&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="720" y="335" width="230" height="75" as="geometry"/>
+        </mxCell>
+
+        <!-- Group 4: Evaluators -->
+        <mxCell id="grp-eval" value="4. Multi-Layer Evaluators" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#6ee7b7;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontSize=13;fontStyle=1;fontColor=#065f46;" vertex="1" parent="1">
+          <mxGeometry x="1020" y="100" width="320" height="330" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-eval-disc" value="&lt;b&gt;Discovery Coverage&lt;/b&gt; (run_benchmark.py)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Route-aware ({param}) endpoint coverage&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#059669;fontColor=#064e3b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="145" width="280" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-eval-prim" value="&lt;b&gt;Primary Deterministic&lt;/b&gt; (evaluate_results.py)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;TP / FP / FN / TN vs cases/*.yaml&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#059669;fontColor=#064e3b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="218" width="280" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-eval-sec" value="&lt;b&gt;Secondary Deterministic&lt;/b&gt; (evaluate_secondary.py)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Verdict agreement, tool calls, skill usage&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#059669;fontColor=#064e3b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="291" width="280" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-eval-judge" value="&lt;b&gt;LLM Judge&lt;/b&gt; (judge_nondeterministic.py)&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Independent model via opencode serve (:4096)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce7f3;strokeColor=#db2777;fontColor=#831843;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1040" y="362" width="280" height="56" as="geometry"/>
+        </mxCell>
+
+        <!-- Bottom: Outputs -->
+        <mxCell id="grp-out" value="5. Aggregated Benchmark Outputs (benchmark/results/)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;strokeWidth=2;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontSize=13;fontStyle=1;fontColor=#1e293b;" vertex="1" parent="1">
+          <mxGeometry x="40" y="480" width="1300" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-out-1" value="&lt;b&gt;Discovery Reports&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;discovery_results.csv&lt;br&gt;discovery_summary.csv&lt;br&gt;&amp;lt;run&amp;gt;/discovery_eval.json&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#1e293b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="65" y="520" width="280" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-out-2" value="&lt;b&gt;Primary Metrics&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;primary_results.csv, primary_summary.csv&lt;br&gt;primary_metrics.json (pooled)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#1e293b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="385" y="520" width="290" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-out-3" value="&lt;b&gt;Secondary (Verifier) Metrics&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;secondary_results.csv, secondary_findings.csv&lt;br&gt;secondary_summary.csv, secondary_metrics.json&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#1e293b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="715" y="520" width="300" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="box-out-4" value="&lt;b&gt;LLM-Judge Scores&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;primary_judge.jsonl, secondary_judge.jsonl&lt;br&gt;judge_summary.csv, judge_metrics.json&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;fontColor=#1e293b;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="520" width="265" height="65" as="geometry"/>
+        </mxCell>
+
+        <!-- Arrows -->
+        <mxCell id="arr-1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-gt" target="box-runner">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="50" y="182"/>
+              <mxPoint x="50" y="375"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="arr-2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#475569;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-runner" target="box-disc">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="300" y="375"/>
+              <mxPoint x="300" y="180"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="arr-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-disc" target="box-primary">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-primary" target="box-secondary">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-disc" target="box-tel-disc">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-6" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-primary" target="box-tel-prim">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-secondary" target="box-tel-sec">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-tel-disc" target="box-eval-disc">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-9" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-tel-prim" target="box-eval-prim">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-10" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="box-tel-sec" target="box-eval-sec">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="arr-11" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#db2777;strokeWidth=1.5;endArrow=block;endFill=1;dashed=1;" edge="1" parent="1" source="box-tel-prim" target="box-eval-judge">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="990" y="275"/>
+              <mxPoint x="990" y="390"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="arr-12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748b;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="grp-eval" target="grp-out">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+
+  <diagram id="scoring-layers" name="2. Evaluation &amp; Scoring Layers">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1280" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- Title -->
+        <mxCell id="t2-title" value="4-Layer Evaluation &amp; Scoring Approach" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontStyle=1;fontColor=#1e293b;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="520" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="t2-sub" value="Separates deterministic ground-truth matching from non-deterministic evidence &amp; reasoning quality" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="680" height="24" as="geometry"/>
+        </mxCell>
+
+        <!-- Layer 1 -->
+        <mxCell id="l1-box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#3b82f6;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="275" height="390" as="geometry"/>
+        </mxCell>
+        <mxCell id="l1-hdr" value="Layer 1: Discovery Coverage&lt;br&gt;&lt;font style=&quot;font-size:11px;font-weight:normal&quot;&gt;run_benchmark.py&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#2563eb;strokeColor=#1d4ed8;fontColor=#ffffff;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="55" y="115" width="245" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="l1-q" value="&lt;b&gt;Question:&lt;/b&gt;&lt;br&gt;Did the pipeline find the ground-truth endpoints?" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#93c5fd;fontColor=#1e3a8a;fontSize=12;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="55" y="180" width="245" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="l1-how" value="&lt;b&gt;How it scores:&lt;/b&gt;&lt;br&gt;• Route-aware regex ({param} matching)&lt;br&gt;• Raw discovery (discovery_results.jsonl)&lt;br&gt;• Approved flow (workflow_sequence)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#93c5fd;fontColor=#1e3a8a;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="55" y="260" width="245" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="l1-out" value="&lt;b&gt;Metric:&lt;/b&gt; Endpoint Coverage %&lt;br&gt;(not TP/FP, since discovery runs once)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="55" y="385" width="245" height="80" as="geometry"/>
+        </mxCell>
+
+        <!-- Layer 2 -->
+        <mxCell id="l2-box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#10b981;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="340" y="100" width="275" height="390" as="geometry"/>
+        </mxCell>
+        <mxCell id="l2-hdr" value="Layer 2: Primary Deterministic&lt;br&gt;&lt;font style=&quot;font-size:11px;font-weight:normal&quot;&gt;evaluate_results.py&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#059669;strokeColor=#047857;fontColor=#ffffff;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="355" y="115" width="245" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="l2-q" value="&lt;b&gt;Question:&lt;/b&gt;&lt;br&gt;Did the primary agent report the right vulnerability?" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6ee7b7;fontColor=#064e3b;fontSize=12;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="355" y="180" width="245" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="l2-how" value="&lt;b&gt;How it scores:&lt;/b&gt;&lt;br&gt;• Vulnerable case: type + route + method → TP else FN&lt;br&gt;• Safe case: real finding → FP else TN&lt;br&gt;• Unmatched endpoints are not penalized" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6ee7b7;fontColor=#064e3b;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="355" y="260" width="245" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="l2-out" value="&lt;b&gt;Metrics:&lt;/b&gt; TP / FP / FN / TN&lt;br&gt;Precision, Recall, F1 (per-run &amp;amp; pooled)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#10b981;fontColor=#064e3b;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="355" y="385" width="245" height="80" as="geometry"/>
+        </mxCell>
+
+        <!-- Layer 3 -->
+        <mxCell id="l3-box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#f59e0b;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="640" y="100" width="275" height="390" as="geometry"/>
+        </mxCell>
+        <mxCell id="l3-hdr" value="Layer 3: Secondary Deterministic&lt;br&gt;&lt;font style=&quot;font-size:11px;font-weight:normal&quot;&gt;evaluate_secondary.py&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d97706;strokeColor=#b45309;fontColor=#ffffff;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="655" y="115" width="245" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="l3-q" value="&lt;b&gt;Question:&lt;/b&gt;&lt;br&gt;How did the verifier behave &amp;amp; did its verdict match GT?" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fcd34d;fontColor=#78350f;fontSize=12;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="655" y="180" width="245" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="l3-how" value="&lt;b&gt;How it scores:&lt;/b&gt;&lt;br&gt;• Verdict vs GT (confirmed / rejected / inconclusive)&lt;br&gt;• ReAct tool call counts &amp;amp; latency&lt;br&gt;• Matched verification skills" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fcd34d;fontColor=#78350f;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="655" y="260" width="245" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="l3-out" value="&lt;b&gt;Metrics:&lt;/b&gt; Verdict Agreement,&lt;br&gt;Tool Usage, Skill Hit Rate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="655" y="385" width="245" height="80" as="geometry"/>
+        </mxCell>
+
+        <!-- Layer 4 -->
+        <mxCell id="l4-box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fdf2f8;strokeColor=#ec4899;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="940" y="100" width="295" height="390" as="geometry"/>
+        </mxCell>
+        <mxCell id="l4-hdr" value="Layer 4: Non-Deterministic Judge&lt;br&gt;&lt;font style=&quot;font-size:11px;font-weight:normal&quot;&gt;judge_nondeterministic.py&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#db2777;strokeColor=#be185d;fontColor=#ffffff;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="955" y="115" width="265" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="l4-q" value="&lt;b&gt;Question:&lt;/b&gt;&lt;br&gt;Does the evidence actually support the claim &amp;amp; verdict?" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f9a8d4;fontColor=#831843;fontSize=12;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="955" y="180" width="265" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="l4-how" value="&lt;b&gt;How it scores:&lt;/b&gt;&lt;br&gt;• Independent LLM via opencode serve (:4096)&lt;br&gt;• Structured JSON rubric per (run, case)&lt;br&gt;• Supports --repeats N for judge consistency" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#f9a8d4;fontColor=#831843;fontSize=11;align=left;spacingLeft=10;" vertex="1" parent="1">
+          <mxGeometry x="955" y="260" width="265" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="l4-out" value="&lt;b&gt;Metrics:&lt;/b&gt; Evidence Support,&lt;br&gt;Reasoning Completeness, Verdict Justification" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce7f3;strokeColor=#ec4899;fontColor=#831843;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="955" y="385" width="265" height="80" as="geometry"/>
+        </mxCell>
+
+        <!-- Bottom note -->
+        <mxCell id="t2-note" value="&lt;b&gt;Key Design Principle:&lt;/b&gt; Deterministic scripts score &lt;i&gt;what happened&lt;/i&gt; (coverage, TP/FP/FN/TN, tool counts) without LLM variance, while an independent LLM judge evaluates &lt;i&gt;why&lt;/i&gt; (evidence &amp;amp; reasoning quality)." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;fontColor=#334155;fontSize=12;align=left;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="40" y="520" width="1195" height="55" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

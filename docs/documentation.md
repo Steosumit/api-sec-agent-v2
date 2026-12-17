@@ -102,6 +102,14 @@ find data benchmark/results -type f -name "*.jsonl" -exec truncate -s 0 {} +
 
 ## Evaluate non-deterministic outputs with LLM as judge
 
+Before starting the judgement test using the LLM we need to start the opencode server using 
+
 ```bash
-.venv/bin/python benchmark/judge_nondeterministic.py --repeats 3
+opencode serve --port 4068
+```
+
+You will get a password: xxxx
+
+```bash
+JUDGE_PASSWORD=xxxx .venv/bin/python benchmark/judge_nondeterministic.py --repeats 3
 ```

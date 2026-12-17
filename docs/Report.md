@@ -252,7 +252,7 @@ flowchart TD
 
 ## Future improvements (expected impact)
 
-Targets below are **goals to verify next benchmark**, not promises. Each maps to a measured bottleneck above.
+Targets below are **goals to verify next benchmark**. Each maps to a measured bottleneck above.
 
 ```mermaid
 flowchart LR
