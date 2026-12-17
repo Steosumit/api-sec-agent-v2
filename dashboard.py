@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """
-Telemetry Dashboard — zero-dependency browser UI for JSONL log files.
+Telemetry + Benchmark Dashboard — zero-dependency browser UI.
 
 Run:
     python dashboard.py                  # default port 8080
     python dashboard.py --port 9090      # custom port
+
+Telemetry: JSONL sources from TELEMETRY_SOURCES below.
+Benchmark: auto-discovered JSON under benchmark/results/ (sidebar →
+Benchmark), plus drag-and-drop / file-picker upload of any .json/.jsonl
+(parsed locally in the browser, rendered as tables).
 
 To add a new JSONL source, append an entry to TELEMETRY_SOURCES below.
 """
@@ -13,9 +18,10 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from src.api_sec_agent.telemetry import LLM_TELEMETRY_FILE as LLM_TELEMETRY_PATH, DISCOVERY_TELEMETRY_FILE as DISCOVERY_RESULTS_PATH, LOOP_TELEMETRY_FILE as LOOP_TELEMETRY_PATH
 
@@ -143,6 +149,45 @@ def build_overview():
         rows = load_source(src_id)
         stats[src_id] = {"label": src["label"], "count": len(rows)}
     return stats
+
+
+# ──────────────────────────────────────────────────────────────
+# Benchmark data layer — JSON files under benchmark/results/
+# ──────────────────────────────────────────────────────────────
+
+BENCHMARK_DIR = DATA_DIR / "benchmark" / "results"
+
+
+def list_benchmark_files():
+    """All *.json under benchmark/results/, recursively, sorted by path."""
+    out = []
+    if not BENCHMARK_DIR.exists():
+        return out
+    for path in sorted(BENCHMARK_DIR.rglob("*.json")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        rel = path.relative_to(BENCHMARK_DIR)
+        out.append({
+            "path": str(rel),
+            "name": path.name,
+            "folder": "." if len(rel.parts) == 1 else str(rel.parent),
+            "size": st.st_size,
+            "modified": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        })
+    return out
+
+
+def load_benchmark_file(rel_path):
+    """Parse one benchmark JSON file. Path must stay inside BENCHMARK_DIR."""
+    base = BENCHMARK_DIR.resolve()
+    target = (base / rel_path).resolve()
+    if base not in target.parents:
+        raise ValueError("path outside benchmark/results")
+    if target.suffix != ".json" or not target.is_file():
+        raise FileNotFoundError(rel_path)
+    return json.loads(target.read_text(encoding="utf-8"))
 
 
 # ──────────────────────────────────────────────────────────────
@@ -333,6 +378,22 @@ tr.expanded{background:rgba(88,166,255,.06)}
 .nav-ctrl{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--fg2)}
 .nav-ctrl button{background:var(--bg3);color:var(--fg);border:1px solid var(--border);border-radius:var(--radius);padding:3px 8px;cursor:pointer;font-size:11px;transition:all .15s}
 .nav-ctrl button:hover{border-color:var(--accent);color:var(--accent)}
+
+.upload-zone{border:1.5px dashed var(--border);border-radius:var(--radius);padding:28px;text-align:center;cursor:pointer;color:var(--fg2);margin-bottom:20px;transition:all .15s;background:var(--bg2)}
+.upload-zone:hover{border-color:var(--accent);color:var(--fg)}
+.upload-zone .upload-sub{font-size:12px;margin-top:4px}
+body.dragging::after{content:'Drop JSON to visualize';position:fixed;inset:16px;border:2px dashed var(--accent);border-radius:12px;background:rgba(13,17,23,.9);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600;color:var(--accent);z-index:9998;pointer-events:none}
+.bench-file{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px;cursor:pointer;font-family:var(--mono);font-size:12px}
+.bench-file:hover{border-color:var(--accent)}
+.bench-file .bf-name{color:var(--fg);font-weight:600}
+.bench-file .bf-meta{margin-left:auto;color:var(--fg2);font-size:11px;white-space:nowrap}
+.bench-scroll{overflow-x:auto;margin-bottom:8px}
+.bench-scroll table{min-width:560px}
+.bench-title{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--fg2);margin:22px 0 8px}
+.bench-title .count{color:var(--fg2);opacity:.7;text-transform:none;letter-spacing:0;font-family:var(--mono);font-size:11px}
+.bench-pill{background:var(--bg3);color:var(--fg);border:1px solid var(--border);border-radius:10px;padding:3px 10px;font-size:12px;cursor:pointer;transition:all .15s}
+.bench-pill:hover{border-color:var(--accent);color:var(--accent)}
+.bench-pill.active{border-color:var(--accent);color:var(--accent);background:rgba(88,166,255,.08);font-weight:600}
 </style>
 </head>
 <body>
@@ -344,6 +405,9 @@ tr.expanded{background:rgba(88,166,255,.06)}
     </div>
     <div class="nav-item" data-tab="trace">
       <span class="dot"></span> Traces
+    </div>
+    <div class="nav-item" data-tab="benchmark">
+      <span class="dot"></span> Benchmark
     </div>
     <div id="nav-sources"></div>
   </nav>
@@ -360,6 +424,12 @@ let activeTab = 'overview';
 let sortState = {};
 let filterState = {};
 let searchText = {};
+let BENCH_FILES = [];
+let benchData = null;
+let benchName = '';
+let benchSearch = '';
+let benchClassFilter = '__all__';
+let benchSort = {};
 
 function parseArgs(args) {
   if (!args) return {};
@@ -408,6 +478,7 @@ async function loadAll() {
   renderNav();
   switchTab('overview');
   handleHash();
+  loadBenchFiles();
 }
 
 function renderNav() {
@@ -421,6 +492,11 @@ function renderNav() {
     div.onclick = () => switchTab(id);
     el.appendChild(div);
   }
+  // Static items (Overview / Traces / Benchmark) have no inline handler in
+  // the markup — wire every nav item by its data-tab.
+  document.querySelectorAll('.nav-item[data-tab]').forEach(n => {
+    n.onclick = () => switchTab(n.dataset.tab);
+  });
 }
 
 function switchTab(tab) {
@@ -435,6 +511,7 @@ function render() {
   const el = document.getElementById('content');
   if (activeTab === 'overview') renderOverview(el);
   else if (activeTab === 'trace') renderTrace(el);
+  else if (activeTab === 'benchmark') renderBenchmark(el);
   else renderSource(el, activeTab);
 }
 
@@ -1040,6 +1117,310 @@ function onFilter(srcId, col, val) {
 
 function onSearch(srcId, val) { searchText[srcId] = val; render(); }
 
+// ── Benchmark: server files + upload + generic JSON -> tables ──
+
+function isScalar(v) { return v === null || ['string','number','boolean'].includes(typeof v); }
+
+async function loadBenchFiles() {
+  try {
+    const resp = await fetch('/api/benchmark/files');
+    const payload = await resp.json();
+    BENCH_FILES = payload.files || [];
+  } catch(e) { BENCH_FILES = []; }
+  if (activeTab === 'benchmark' && !benchData) render();
+}
+
+async function loadBenchFile(path) {
+  try {
+    const resp = await fetch('/api/benchmark/file?path=' + encodeURIComponent(path));
+    if (!resp.ok) throw new Error(await resp.text());
+    const payload = await resp.json();
+    benchData = payload.data;
+    benchName = path;
+    resetBenchState();
+    render();
+  } catch(e) { showToast('Failed to load ' + path); }
+}
+
+function resetBenchState() { benchSearch = ''; benchClassFilter = '__all__'; benchSort = {}; }
+
+function clearBench() { benchData = null; benchName = ''; resetBenchState(); render(); }
+
+function handleBenchFile(file) {
+  if (!file) return;
+  if (!/\.(json|jsonl)$/i.test(file.name)) { showToast('Only .json / .jsonl files'); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || '');
+    try {
+      benchData = JSON.parse(text);
+    } catch(e) {
+      const rows = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+        .map(l => { try { return JSON.parse(l); } catch(_) { return {value: l}; } });
+      if (!rows.length) { showToast('Invalid JSON file'); return; }
+      benchData = rows;
+    }
+    benchName = file.name;
+    resetBenchState();
+    switchTab('benchmark');
+    showToast('Loaded ' + file.name);
+  };
+  reader.readAsText(file);
+}
+
+function onBenchUpload(input) {
+  if (input.files && input.files[0]) handleBenchFile(input.files[0]);
+  input.value = '';
+}
+
+function onBenchSearch(v) {
+  benchSearch = v;
+  render();
+  const inp = document.getElementById('bench-search');
+  if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+}
+
+function onBenchClass(val) { benchClassFilter = val; render(); }
+
+function onBenchSort(ti, key) {
+  const id = ti + ':' + key;
+  const cur = benchSort[id];
+  benchSort[id] = {asc: cur ? !cur.asc : true};
+  render();
+}
+
+// Any nested object/array becomes a table: scalars -> field/value rows,
+// arrays -> one row per element, maps of arrays -> one row per key.
+function benchCollectTables(data) {
+  const tables = [];
+  function addTable(title, rows) {
+    if (Array.isArray(rows) && rows.length) tables.push({title: title || 'Rows', rows: rows});
+  }
+  function addObjectTable(title, obj) {
+    const rows = Object.entries(obj).filter(([,v]) => isScalar(v)).map(([k,v]) => ({field: k, value: v}));
+    if (rows.length) tables.push({title: title || 'Summary', rows: rows});
+  }
+  function walk(obj, prefix, depth) {
+    if (Array.isArray(obj)) { addTable(prefix, obj); return; }
+    if (!obj || typeof obj !== 'object') return;
+    addObjectTable(prefix, obj);
+    if (depth >= 3) return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (isScalar(v)) continue;
+      const title = prefix ? prefix + '.' + k : k;
+      if (Array.isArray(v)) {
+        addTable(title, v);
+      } else if (v && typeof v === 'object') {
+        const vals = Object.values(v);
+        const arrayVals = vals.filter(Array.isArray).length;
+        if (vals.length && arrayVals >= Math.ceil(vals.length / 2)) {
+          const rows = Object.entries(v).map(([kk, vv]) =>
+            Array.isArray(vv) ? {key: kk, count: vv.length, value: vv} : Object.assign({key: kk}, vv));
+          addTable(title, rows);
+        } else {
+          walk(v, title, depth + 1);
+        }
+      }
+    }
+  }
+  walk(data, '', 0);
+  return tables;
+}
+
+function benchColumns(rows) {
+  const cols = []; const seen = new Set();
+  for (const r of rows) {
+    if (r && typeof r === 'object' && !Array.isArray(r)) {
+      for (const k of Object.keys(r)) if (!seen.has(k)) { seen.add(k); cols.push(k); }
+    } else if (!seen.has('value')) { seen.add('value'); cols.push('value'); }
+  }
+  return cols;
+}
+
+function benchRowVal(row, col) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return col === 'value' ? row : undefined;
+  return row[col];
+}
+
+function benchMetricCards(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const sources = [];
+  if (data.summary) sources.push(data.summary);
+  if (data.pooled) {
+    sources.push(data.pooled);
+    for (const v of Object.values(data.pooled)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) sources.push(v);
+    }
+  }
+  sources.push(data);
+  const wanted = ['precision','recall','accuracy','coverage_any','coverage_discovery','coverage_workflow','tp','fp','fn','tn','supported','unsupported','mean_confidence','tool_error_rate'];
+  const cards = []; const seen = new Set();
+  for (const src of sources) {
+    for (const k of wanted) {
+      if (seen.has(k) || !(k in src) || !isScalar(src[k])) continue;
+      cards.push({label: k, value: src[k]}); seen.add(k);
+    }
+  }
+  return cards.slice(0, 8);
+}
+
+function benchFmtVal(key, val) {
+  if (typeof val === 'number' && val >= 0 && val <= 1 && /^(precision|recall|accuracy|coverage|.*_rate|.*agreement)$/.test(key)) {
+    return (val * 100).toFixed(1) + '%';
+  }
+  return String(val);
+}
+
+function benchCell(key, val) {
+  if (val === null || val === undefined || val === '') return '<span style="color:var(--fg2)">&mdash;</span>';
+  if (Array.isArray(val)) return '<span class="badge badge-gray">' + val.length + ' items</span>';
+  if (typeof val === 'object') {
+    const s = JSON.stringify(val);
+    return '<span title="' + esc(s) + '" style="font-family:var(--mono);font-size:11px;color:var(--fg2)">' + esc(s.length > 60 ? s.slice(0, 60) + '&hellip;' : s) + '</span>';
+  }
+  if (key === 'classification') {
+    const cls = {TP: 'badge-green', FP: 'badge-red', FN: 'badge-yellow', TN: 'badge-blue'}[String(val)] || 'badge-gray';
+    return '<span class="badge ' + cls + '">' + esc(String(val)) + '</span>';
+  }
+  if (key === 'severity' || key === 'finding_severity') {
+    const cls = {critical: 'badge-red', high: 'badge-red', medium: 'badge-yellow', low: 'badge-blue'}[String(val).toLowerCase()] || 'badge-gray';
+    return '<span class="badge ' + cls + '">' + esc(String(val)) + '</span>';
+  }
+  if (key === 'verdict') return '<span class="badge ' + badgeClass(String(val)) + '">' + esc(String(val)) + '</span>';
+  if (typeof val === 'boolean') return '<span class="badge ' + (val ? 'badge-green' : 'badge-gray') + '">' + val + '</span>';
+  if (key === 'field') return '<span style="font-family:var(--mono);font-size:12px;color:var(--accent)">' + esc(String(val)) + '</span>';
+  if (key === 'value' && typeof val === 'number' && val >= 0 && val <= 1) return esc(benchFmtVal(key, val));
+  const s = String(val);
+  return s.length > 80 ? '<span title="' + esc(s) + '">' + esc(s.slice(0, 80)) + '&hellip;</span>' : esc(s);
+}
+
+function benchUploadHtml() {
+  return '<div class="upload-zone" onclick="document.getElementById(\'bench-upload\').click()">'
+    + '<div style="font-size:15px">Drop a .json file anywhere, or click to upload</div>'
+    + '<div class="upload-sub">Any benchmark JSON / JSONL &middot; parsed locally in your browser</div></div>'
+    + '<input type="file" id="bench-upload" accept=".json,.jsonl,application/json" style="display:none" onchange="onBenchUpload(this)">';
+}
+
+function renderBenchmark(el) {
+  if (!benchData) {
+    let html = '<h2 style="margin-bottom:16px">Benchmark Results</h2>';
+    html += benchUploadHtml();
+    html += '<h3 class="bench-title">Server files &middot; benchmark/results/ <span class="count">(' + BENCH_FILES.length + ')</span></h3>';
+    if (!BENCH_FILES.length) {
+      html += '<div class="empty"><div class="icon">&#128269;</div>No JSON files under benchmark/results/ yet &mdash; upload one above</div>';
+    } else {
+      for (const f of BENCH_FILES) {
+        const kb = (f.size / 1024).toFixed(1) + ' KB';
+        html += '<div class="bench-file" onclick="loadBenchFile(\'' + esc(f.path) + '\')">'
+          + '<span class="badge badge-blue">' + esc(f.folder) + '</span>'
+          + '<span class="bf-name">' + esc(f.name) + '</span>'
+          + '<span class="bf-meta">' + kb + ' &middot; ' + fmtTs(f.modified) + '</span></div>';
+      }
+    }
+    el.innerHTML = html;
+    return;
+  }
+
+  const tables = benchCollectTables(benchData);
+  const cards = benchMetricCards(benchData);
+  const classVals = [];
+  for (const t of tables) for (const r of t.rows) {
+    if (r && typeof r === 'object' && r.classification && !classVals.includes(r.classification)) classVals.push(r.classification);
+  }
+
+  let html = '<h2 style="margin-bottom:8px">Benchmark Results</h2>';
+  html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">'
+    + '<span class="badge badge-blue" style="font-family:var(--mono)">' + esc(benchName) + '</span>'
+    + '<button class="bench-pill" onclick="clearBench()">&#10005; Close file</button>'
+    + '<button class="bench-pill" onclick="document.getElementById(\'bench-upload\').click()">Upload another</button></div>';
+  html += '<input type="file" id="bench-upload" accept=".json,.jsonl,application/json" style="display:none" onchange="onBenchUpload(this)">';
+
+  if (cards.length) {
+    html += '<div class="cards">';
+    for (const c of cards) {
+      html += '<div class="card"><div class="label">' + esc(c.label.replace(/_/g, ' ')) + '</div><div class="value">' + esc(benchFmtVal(c.label, c.value)) + '</div></div>';
+    }
+    html += '</div>';
+  }
+
+  html += '<div class="controls-bar" style="flex-wrap:wrap">';
+  html += '<input class="search-box" id="bench-search" type="text" placeholder="Search all tables..." value="' + esc(benchSearch) + '" oninput="onBenchSearch(this.value)">';
+  if (classVals.length > 1) {
+    html += '<span style="font-size:12px;color:var(--fg2)">Classification:</span>';
+    html += '<button class="bench-pill' + (benchClassFilter === '__all__' ? ' active' : '') + '" onclick="onBenchClass(\'__all__\')">All</button>';
+    for (const v of classVals) {
+      html += '<button class="bench-pill' + (benchClassFilter === v ? ' active' : '') + '" onclick="onBenchClass(\'' + esc(v) + '\')">' + esc(v) + '</button>';
+    }
+  }
+  html += '<button onclick="expandAllRows(\'benchmark\')">Expand All</button>';
+  html += '<button onclick="collapseAllRows(\'benchmark\')">Collapse All</button>';
+  html += '</div>';
+  html += '<div style="font-size:12px;color:var(--fg2);margin-bottom:8px">Click a row to expand its full JSON.</div>';
+
+  const filtering = !!benchSearch || benchClassFilter !== '__all__';
+  tables.forEach((t, ti) => {
+    const cols = benchColumns(t.rows);
+    let rows = t.rows;
+    if (benchClassFilter !== '__all__' && cols.includes('classification')) {
+      rows = rows.filter(r => String(r && r.classification) === benchClassFilter);
+    }
+    if (benchSearch) {
+      const q = benchSearch.toLowerCase();
+      rows = rows.filter(r => JSON.stringify(r).toLowerCase().includes(q));
+    }
+    const activeSort = Object.entries(benchSort).find(([id]) => id.startsWith(ti + ':'));
+    if (activeSort) {
+      const key = activeSort[0].slice(String(ti).length + 1);
+      const asc = activeSort[1].asc;
+      rows = [...rows].sort((a, b) => {
+        let va = benchRowVal(a, key), vb = benchRowVal(b, key);
+        if (va == null) va = ''; if (vb == null) vb = '';
+        return asc ? String(va).localeCompare(String(vb), undefined, {numeric: true})
+                   : String(vb).localeCompare(String(va), undefined, {numeric: true});
+      });
+    }
+    if (!rows.length && filtering) return;
+    html += '<h3 class="bench-title">' + esc(t.title) + ' <span class="count">(' + rows.length + ' rows)</span></h3>';
+    if (!rows.length) {
+      html += '<div class="empty" style="padding:16px">No rows</div>';
+      return;
+    }
+    html += '<div class="table-wrap bench-scroll"><table><tr>';
+    for (const c of cols) {
+      const isSorted = activeSort && activeSort[0] === ti + ':' + c;
+      const arrow = isSorted ? (activeSort[1].asc ? '&#9650;' : '&#9660;') : '&#9660;';
+      html += '<th' + (isSorted ? ' class="sorted"' : '') + ' onclick="onBenchSort(' + ti + ',\'' + esc(c) + '\')">' + esc(c) + ' <span class="sort-arrow">' + arrow + '</span></th>';
+    }
+    html += '</tr>';
+    rows.forEach((row, ri) => {
+      const rid = 'bench-' + ti + '-' + ri;
+      html += '<tr class="row" onclick="toggleDetail(\'' + rid + '\')" style="cursor:pointer">';
+      for (const c of cols) {
+        let v = benchRowVal(row, c);
+        if (c === 'value' && typeof v === 'number' && cols.join() === 'field,value') {
+          v = benchFmtVal(benchRowVal(row, 'field') || '', v);
+        }
+        html += '<td>' + benchCell(c, v) + '</td>';
+      }
+      html += '</tr>';
+      html += '<tr><td colspan="' + cols.length + '" style="padding:0"><div class="detail-panel" id="det-' + rid + '"><pre>' + esc(JSON.stringify(row, null, 2)) + '</pre></div></td></tr>';
+    });
+    html += '</table></div>';
+  });
+
+  if (!tables.length) html += '<div class="empty"><div class="icon">&#128269;</div>JSON contains no tabular data</div>';
+  el.innerHTML = html;
+}
+
+window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) handleBenchFile(f);
+});
+
 window.addEventListener('hashchange', handleHash);
 loadAll();
 </script>
@@ -1084,6 +1465,28 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "application/json; charset=utf-8", json.dumps(payload, default=str))
             return
 
+        if path == "/api/benchmark/files":
+            payload = {"dir": str(BENCHMARK_DIR), "files": list_benchmark_files()}
+            self._send(200, "application/json; charset=utf-8", json.dumps(payload, default=str))
+            return
+
+        if path == "/api/benchmark/file":
+            rel = parse_qs(urlparse(self.path).query).get("path", [""])[0]
+            try:
+                data = load_benchmark_file(rel)
+            except ValueError:
+                self._send(400, "application/json; charset=utf-8", json.dumps({"error": "invalid path"}))
+                return
+            except FileNotFoundError:
+                self._send(404, "application/json; charset=utf-8", json.dumps({"error": "not found"}))
+                return
+            except json.JSONDecodeError as exc:
+                self._send(400, "application/json; charset=utf-8", json.dumps({"error": f"invalid JSON: {exc}"}))
+                return
+            payload = {"path": rel, "data": data}
+            self._send(200, "application/json; charset=utf-8", json.dumps(payload, default=str))
+            return
+
         self._send(404, "text/plain", "Not found")
 
 
@@ -1095,9 +1498,10 @@ def main():
 
     server = HTTPServer((args.host, args.port), Handler)
     url = f"http://{args.host}:{args.port}"
-    print(f"\n  Telemetry Dashboard running at {url}\n")
+    print(f"\n  Dashboard running at {url}\n")
     print(f"  Data directory : {DATA_DIR}")
     print(f"  Sources        : {', '.join(TELEMETRY_SOURCES.keys())}")
+    print(f"  Benchmark files: {len(list_benchmark_files())} under {BENCHMARK_DIR}")
     print(f"\n  Press Ctrl+C to stop.\n")
     try:
         server.serve_forever()
