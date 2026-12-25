@@ -6,24 +6,24 @@ from langchain_openai import ChatOpenAI
 # Lagacy code just keeping it
 OMNIROUTE_BASE_URL = "http://localhost:20128/v1"
 OMNIROUTE_MODEL = "qwen/qwen3-8b"
-OMNIROUTE_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
+OMNIROUTE_API_KEY = config("OMNIROUTE_API_KEY")
 # Lagacy code up
 
 DISCOVERY_BASE_URL = "http://localhost:20128/v1"
 DISCOVERY_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
-DISCOVERY_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
+DISCOVERY_API_KEY = config("DISCOVERY_API_KEY")
 
 SEQUENCING_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
 SEQUENCING_BASE_URL = "http://localhost:20128/v1"
-SEQUENCING_API_KEY = "sk-94caab48323cfadb-00f5c8-7cffe1d3"
+SEQUENCING_API_KEY = config("SEQUENCING_API_KEY")
 
 PRIMARY_TESTING_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
 PRIMARY_TESTING_BASE_URL = "http://localhost:20128/v1"
-PRIMARY_TESTING_API_KEY = "sk-94caab48323cfadb-7cfe24-4e14330d"
+PRIMARY_TESTING_API_KEY = config("PRIMARY_TESTING_API_KEY")
 
 SECONDARY_TESTING_MODEL = "nvidia/minimaxai/minimax-m3.1-flash"
 SECONDARY_TESTING_BASE_URL = "http://localhost:20128/v1"
-SECONDARY_TESTING_API_KEY = "sk-94caab48323cfadb-00f5c8-7cffe1d3"
+SECONDARY_TESTING_API_KEY = config("SECONDARY_TESTING_API_KEY")
 
 
 def load_llm(node_name: str) -> ChatOpenAI:
