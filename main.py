@@ -4,7 +4,7 @@ import logging
 import os
 
 from src.api_sec_agent.graph import create_graph
-from src.api_sec_agent.state import AgentState
+from src.api_sec_agent.state import initial_state, pipeline_outcome
 from src.api_sec_agent.telemetry import log_primary_findings
 
 logger = logging.getLogger(__name__)
@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 async def run_pipeline(target_url: str, credentials: dict[str, str]):
     print(f"Starting API Security Agent on: {target_url}")
 
-    graph = create_graph()
 
     mode = os.environ.get("MODE", "cli").strip().lower()
     if mode != "ui":
@@ -26,21 +25,18 @@ async def run_pipeline(target_url: str, credentials: dict[str, str]):
                 "Could not start background HTTP server (continuing without it): %s", exc
             )
 
-    initial_state: AgentState = {
-        "target_url": target_url,
-        "credentials": credentials,
-        "discovered_endpoints": [],
-        "skipped_endpoints": [],
-        "workflow_sequence": [],
-        "context_history": [],
-        "primary_findings": [],
-        "test_results": [],
-        "report": "",
-        "status": "discovery",
-        "error": None,
-    }
+    state = initial_state(target_url, credentials)
+    try:
+        graph = create_graph()
+        result = await graph.ainvoke(state)
+    except Exception as exc:
+        state["error"] = str(exc) or type(exc).__name__
+        result = state
 
-    result = await graph.ainvoke(initial_state)
+    outcome, reason = pipeline_outcome(result)
+    if reason:
+        print(f"Pipeline {outcome}: {reason}")
+        return outcome
 
     eps = result["discovered_endpoints"]
     workflow = result["workflow_sequence"]
@@ -83,6 +79,9 @@ async def run_pipeline(target_url: str, credentials: dict[str, str]):
     if report:
         print(report[:1200])
 
+    return outcome
+
+
 def main():
     parser = argparse.ArgumentParser(description="API Security Agent")
     parser.add_argument("--url", type=str, default="http://localhost:8888", help="Target URL")
@@ -96,7 +95,8 @@ def main():
     if args.password:
         credentials["password"] = args.password
 
-    asyncio.run(run_pipeline(args.url, credentials))
+    if asyncio.run(run_pipeline(args.url, credentials)) == "failed":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

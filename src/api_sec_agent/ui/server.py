@@ -44,7 +44,7 @@ from src.api_sec_agent.nodes.sequencing import (
     _sequences_display,
 )
 from src.api_sec_agent.playwright_mcp import PlaywrightMCPClient
-from src.api_sec_agent.state import AgentState
+from src.api_sec_agent.state import AgentState, initial_state, pipeline_outcome
 from src.api_sec_agent.ui.events import (
     EventBroadcaster,
     EventType,
@@ -160,21 +160,8 @@ async def _run_pipeline(
         "timestamp": start_time.isoformat(),
     })
 
+    state = initial_state(target_url, credentials)
     try:
-        state: AgentState = {
-            "target_url": target_url,
-            "credentials": credentials,
-            "discovered_endpoints": [],
-            "skipped_endpoints": [],
-            "workflow_sequence": [],
-            "context_history": [],
-            "primary_findings": [],
-            "test_results": [],
-            "report": "",
-            "status": "discovery",
-            "error": None,
-        }
-
         llm = load_llm("discovery")
         testing_llm = load_llm("primary_testing")
         verifier_llm = load_llm("secondary_testing")
@@ -184,33 +171,29 @@ async def _run_pipeline(
 
         try:
             await _run_discovery(state, client, llm, prompt_tool, broadcaster, target_url, credentials)
-            if state["status"] != "sequencing":
-                await broadcaster.send(EventType.PIPELINE_COMPLETE, {
-                    "error": "No endpoints discovered",
-                })
-                return
+            if state["status"] == "sequencing":
+                await _run_sequencing(state, llm, prompt_tool, broadcaster, target_url)
+            if state["status"] == "primary":
+                await _run_primary_testing(state, testing_llm, prompt_tool, broadcaster, target_url, credentials, client)
 
-            await _run_sequencing(state, llm, prompt_tool, broadcaster, target_url)
-            if state["status"] != "primary":
-                await broadcaster.send(EventType.PIPELINE_COMPLETE, {
-                    "error": "No workflow selected",
-                })
-                return
-
-            await _run_primary_testing(state, testing_llm, prompt_tool, broadcaster, target_url, credentials, client)
-
-            await _run_verification(state, verifier_llm, broadcaster)
-            await _run_reporting(state, broadcaster)
+                await _run_verification(state, verifier_llm, broadcaster)
+                await _run_reporting(state, broadcaster)
 
         finally:
             await client.stop()
 
     except Exception as e:
         logger.error("Pipeline error: %s", e, exc_info=True)
-        await broadcaster.send(EventType.ERROR, {"message": str(e)})
+        state["error"] = str(e) or type(e).__name__
+
+    outcome, reason = pipeline_outcome(state)
+    if outcome == "failed":
+        await broadcaster.send(EventType.ERROR, {"message": reason})
 
     elapsed = (datetime.now(UTC) - start_time).total_seconds()
     await broadcaster.send(EventType.PIPELINE_COMPLETE, {
+        "outcome": outcome,
+        "error": reason,
         "endpoints": len(state.get("discovered_endpoints", [])),
         "findings": len(state.get("primary_findings", [])),
         "verified": len(state.get("verified_findings", [])),
